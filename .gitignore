@@ -22,6 +22,7 @@ dist/
 htmlcov/
 
 # Research inputs and outputs are supplied locally, never committed.
+work/
 runs/
 results/
 memory/
