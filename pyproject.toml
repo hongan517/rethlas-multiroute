@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rethlas-multiroute"
+version = "0.1.0"
+description = "Offline-first multi-route coordination for the Rethlas Step5 Explore workflow"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [{name = "Rethlas contributors"}, {name = "frenzymath"}]
+dependencies = []
+
+[project.scripts]
+hermes-rethlas = "rethlas_step5.multiroute_cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rethlas_step5*"]
+
+[tool.setuptools.package-data]
+rethlas_step5 = ["*.json", "*.md"]

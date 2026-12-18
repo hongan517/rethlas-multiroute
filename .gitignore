@@ -1,0 +1,40 @@
+# Private and generated material is never part of the delivery history.
+.local-baseline/
+.env
+.env.*
+*.key
+*.pem
+*.xml
+*.db
+*.sqlite
+*.sqlite3
+*.log
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Research inputs and outputs are supplied locally, never committed.
+runs/
+results/
+memory/
+offline_runs/
+lemma_library/
+batch_configs/
+paper_compare/
+agents/generation/data/
+review_queue.json
+history_index.json
+
+# Local editor and OS files.
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

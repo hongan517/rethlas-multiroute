@@ -1,0 +1,50 @@
+{
+  "problem_id": "public_telescoping",
+  "group_id": "public_serial_demo",
+  "statement": {
+    "sections": [
+      "For every integer n>=1, define S_n=sum_{k=1}^n 1/(k(k+1)).",
+      "Prove S_n<1.",
+      "Allowed: telescoping, induction, probability.",
+      "Forbidden: assuming the target inequality.",
+      "References: none required.",
+      "Scope: engineering demonstration only."
+    ]
+  },
+  "allowed_references": [],
+  "forbidden": ["assuming S_n<1"],
+  "config": {
+    "request_limit": 12,
+    "concurrency": 1
+  },
+  "initial_snapshot": {
+    "approved": []
+  },
+  "deadline_utc": "2027-01-01T00:00:00Z",
+  "routes": [
+    {
+      "route_id": "A",
+      "method": "telescoping",
+      "first_estimate": "L(k): 1/[k(k+1)]=1/k-1/(k+1)",
+      "failure_criteria": ["a counterexample to the selected bound"],
+      "materials": [],
+      "first_stop": "retain the local identity and one counterexample check"
+    },
+    {
+      "route_id": "B",
+      "method": "induction_tail",
+      "first_estimate": "1-S_n=1/(n+1)",
+      "failure_criteria": ["citing an unapproved local lemma"],
+      "materials": [],
+      "first_stop": "one induction step"
+    },
+    {
+      "route_id": "C",
+      "method": "permutation_count",
+      "first_estimate": "the event at k+1 has probability 1/[k(k+1)]",
+      "failure_criteria": ["non-disjoint events"],
+      "materials": [],
+      "first_stop": "one counting step"
+    }
+  ]
+}

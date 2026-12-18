@@ -1,0 +1,134 @@
+# Rethlas Multi-route
+
+基于 Rethlas Step5 单路 Explore 的同题多证明路线协调器。当前交付只包含离线工程实现与验收；真实模型、真实 Worker、Codex、正式验证、终审和数学发布均关闭。
+
+## 能力与边界
+
+- 保留同一 `problem_id`，每条路线每次执行使用独立 `run_id`；原地恢复沿用原 ID，派生修复新建 ID 并记录父候选。
+- 轻量组级协调器只写 `<work>/multiroute/<problem_id>/<group_id>/`，不反写单路 `runs/`、`memory/` 或正式证明目录。
+- 首轮只读冻结快照；之后按路线检查点拉取已批准证据。慢路线不形成全局屏障。
+- 每轮保存不可变候选，可多选互补局部结果，也可选回早期版本。选旧版不产生新请求。
+- 组账本先原子预留请求，再通过适配器绑定单路 `Ledger`/`Step5Runner`。重试是新请求；来源链按请求 ID 并集计费。
+- 同组连续两次空正文降到并发 1，第三次触发可恢复熔断。超时状态不明的名额保留到显式对账。
+- 证据按固定版本引用；同模型认可不能变成可引用批准。撤销只影响实际依赖下游。
+- 生产证据库要求显式审批密钥；批准事件使用 HMAC 签名，可信历史必须携带由实际历史文件核验后生成的签名清单。测试证据只能进入隔离测试库。
+- 超时取消等待不会杀死物理 Worker；调度器持久化 physical-in-flight 租约，在 Worker 完成或操作者明确放弃前禁止新分派。
+- `multiroute explore` 本轮始终拒绝，即使 `--allow-real true` 或环境变量残留也不建组、不预留额度。
+
+## 安装
+
+要求 Python 3.10+。Windows 示例：
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python -m pip install -e . pytest
+```
+
+Linux/macOS 使用对应的 `python`/`pip` 即可。运行时无第三方依赖；`pytest` 仅用于测试。
+
+上游基线为 `frenzymath/Rethlas` commit `887cc46427636bbdd235160a112f9a30ae81d040`，许可证 Apache-2.0 见 `LICENSE`。本仓库保留所需 Windows 单路代码；WSL Worker、MCP 服务与验证服务不在本交付中修改或启动。需要完整上游时按上游 README 安装，并保持相同提交基线。
+
+## 离线命令
+
+### 建立组计划
+
+```powershell
+.venv\Scripts\hermes-rethlas multiroute plan --input examples/public_plan.json --work work
+.venv\Scripts\hermes-rethlas multiroute inspect --root work/multiroute/public_telescoping/public_serial_demo
+```
+
+`plan` 只冻结身份、配置、初始快照和路线清单，不调用模型。配置字段见 `examples/public_plan.json`；`statement.sections` 必须恰好六节，`request_limit` 与 `concurrency` 必须为正整数。
+
+### 公开小题双演示与 M01–M08
+
+```powershell
+.venv\Scripts\python scripts/run_multiroute_acceptance.py
+```
+
+报告写入 `offline_runs/multiroute_acceptance/`。演示使用隔离测试库和预设离线替身：纯探索时同模型认可仍被拒绝引用；批准后 B 可引用 L 的固定版本，撤销后该引用转为 `needs_review`。这些是工程测试，不是证明成功率提升的证据。
+
+验收状态由实际 JUnit 结果、公开演示、旧安全套件、历史检查和运行时外部动作计数器共同派生。`passed_with_skip`/`passed_with_skips` 不会被提升为 `passed`；有跳过、历史校验不一致或缺失时，顶层状态为 `incomplete` 并返回退出码 2。外部动作计数器与网络/进程哨兵覆盖公开演示运行期，不接受硬编码零值。
+
+带本地历史回放（历史目录只读，不进入 Git）：
+
+```powershell
+.venv\Scripts\python scripts/run_multiroute_acceptance.py --history-root C:/path/to/history
+```
+
+也可回放单个运行：
+
+```powershell
+.venv\Scripts\hermes-rethlas multiroute replay --history-root C:/path/to/history --problem-id paper_V4_03 --run-id auto_v4_03_partial_selected_20261218T072850Z --output replay.json
+```
+
+回放输出只含元数据、哈希和计数，不含证明正文。历史成功请求未持久化物理 ID，因此报告明确使用 `run+ordinal` 代理 ID，不冒充真实请求 ID。
+
+### 原安全回归
+
+```powershell
+.venv\Scripts\python scripts/run_windows_safe_tests.py
+```
+
+真实 Worker 测试按原策略排除或跳过；`RETHLAS_ALLOW_REAL_WORKER_TESTS` 必须保持未设置。干净交付不包含私有历史资料，依赖这些资料的旧测试会显式跳过，不会用合成数据冒充历史通过。
+
+## 单路适配
+
+`SingleRouteExploreAdapter` 接受已配置的 `Step5Runner`，或按 `run_id` 创建 runner 的工厂。调度器先预留组请求，再把同一 `group_request_id` 作为单路账本的 `call_id` 并写入检查点；适配器复用 `Step5Runner.ask` 的请求、JSON 校验、单路账本与失败记录能力。
+
+```python
+from rethlas_step5.multiroute_adapter import SingleRouteExploreAdapter
+
+adapter = SingleRouteExploreAdapter(make_isolated_runner)
+scheduler = MultirouteScheduler(store, {"A": adapter, "B": adapter_b, "C": adapter_c})
+result = scheduler.run_round(1)
+```
+
+`make_isolated_runner(prompt)` 必须为每次新 `run_id` 创建独立 `Ledger`、运行目录和客户端；恢复同一 `run_id` 时返回同一 runner。适配器同时校验 `problem_id`、`group_id`、`route_id`、`run_id` 与账本检查点绑定，直接注入 runner 也不能绕过。本交付不提供真实传输客户端。离线测试用假客户端跑通上述完整适配路径。
+
+后续若单独授权真实接入，外部路径必须显式配置，代码不包含开发机默认值：`RETHLAS_CODEX_BIN`、`RETHLAS_GENERATION_ROOT`、`RETHLAS_VERIFICATION_ROOT`、`RETHLAS_QUOTA_SCRIPT`。设置这些变量不会绕过本轮离线边界或审批。
+
+## 检查点与恢复
+
+当前支持的共享时点是**每路线一次请求返回之后**，不是流式 token 或运行中的提示词。`run_round` 保存候选后返回；下一轮才拉取新快照。暂停会停止新请求并接收在途结果；恢复前检查身份、账本、未知请求和候选来源。
+
+恢复示例：
+
+```python
+scheduler.pause("operator")
+# 在途请求落盘后退出
+scheduler.resume()
+scheduler.run_round(2, resume_routes={"A": original_run_id})
+```
+
+JSONL 尾行截断只会丢弃不完整的最后一行；已写候选文件但索引未更新时，校验内容哈希后补回索引。重复恢复不重复计数。符号链接、目录 junction、硬链接、空 ID、路径越界、身份/配置/快照/证据篡改均拒绝。
+
+请求超时只取消等待，不保证终止物理 Worker。`physical_leases.json` 记录仍未确认结束的请求；`reconcile()` 只处理预算状态，不会释放物理租约。Worker 完成后租约自动释放；只有操作者明确调用 `abandon_physical()` 才可在未确认终止时放弃该租约，并承担剩余并发风险。
+
+## 目录说明
+
+- `rethlas_step5/multiroute.py`：身份、不可变存储、锁、索引与恢复。
+- `rethlas_step5/multiroute_budget.py`：请求预留、来源链计费、公平首轮、空响应熔断。
+- `rethlas_step5/multiroute_scheduler.py`：分轮调度、在途上限、暂停/恢复、逐路线快照。
+- `rethlas_step5/multiroute_adapter.py`：单路 `Step5Runner` 适配与账本绑定。
+- `rethlas_step5/multiroute_evidence.py`：证据导入、条件核对、版本引用、撤销与队列导出。
+- `rethlas_step5/multiroute_auth.py`：审批事件 HMAC 与历史清单签名/验签。
+- `rethlas_step5/multiroute_audit.py`：运行期外部动作计数器与网络/进程哨兵。
+- `rethlas_step5/multiroute_history.py`：只读历史来源链与严格资格检查。
+- `rethlas_step5/history_adapter.py`：独立历史索引只读回放与来源清单哈希核验。
+- `rethlas_step5/multiroute_acceptance.py`：公开小题双演示。
+- `scripts/check_wsl_safe_fs.py`：跨平台 `safe_fs` 离线隔离检查。
+- `docs/MULTIROUTE_DESIGN.md`：架构与不变量。
+- `docs/OFFLINE_ACCEPTANCE.md`：最终测试计数、历史回放与未执行项。
+- `baseline/REPORT.md`：冻结基线及后续隔离修复记录。
+
+## 回退
+
+实施工作目录保留本地基线标签 `baseline-before-multiroute`；交付仓库只包含审查后的干净历史，不推送私有实施历史。回退当前交付提交可用：
+
+```powershell
+git revert HEAD
+```
+
+## 尚未验证
+
+真实并发、Step5 吞吐与证明质量、真实 Worker 双端联调、GPT 接回 Explore 的自动修订闭环，以及任何数学成果的独立审查与发布，均待后续单独授权。当前真实新请求、真实 Worker 启动、正式验证、终审和证明发布数均为 0。
