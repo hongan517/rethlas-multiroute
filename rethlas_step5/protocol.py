@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import queue
 import subprocess
 import threading
+import time
 import uuid
 import warnings
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
+from .bounded_process import BoundedProcess
 from .modes import ModeGuard
 from .runtime_config import configured_path
 from .safe_fs import open_append_text
@@ -341,52 +347,335 @@ class WorkerClient:
         self.close()
 
 
-class Step5Client:
-    def __init__(self, script_path: Path, timeout_seconds: int = 600, *, guard: ModeGuard | None = None) -> None:
-        self.script_path = Path(script_path)
-        self.timeout_seconds = timeout_seconds
-        self.guard = guard
+DEFAULT_STEP5_MAX_TOKENS = 32768
 
-    def request(self, messages: List[Dict[str, str]], max_tokens: int = 8192) -> Dict[str, Any]:
+
+@dataclass(frozen=True)
+class Step5TransportConfig:
+    """Single source for the Step5 token and layered time budgets."""
+
+    max_tokens: int = DEFAULT_STEP5_MAX_TOKENS
+    first_data_timeout_seconds: float = 90
+    idle_timeout_seconds: float = 90
+    total_timeout_seconds: float = 480
+    cleanup_timeout_seconds: float = 30
+
+    def __post_init__(self) -> None:
+        for name in (
+            "max_tokens",
+            "first_data_timeout_seconds",
+            "idle_timeout_seconds",
+            "total_timeout_seconds",
+            "cleanup_timeout_seconds",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be a finite positive number")
+        if type(self.max_tokens) is not int:
+            raise ValueError("max_tokens must be an integer")
+
+    @classmethod
+    def from_mapping(cls, values: Dict[str, Any] | None) -> "Step5TransportConfig":
+        if values is None:
+            return cls()
+        if not isinstance(values, dict):
+            raise ValueError("Step5 transport configuration must be an object")
+        if not values:
+            return cls()
+        allowed = {
+            "max_tokens",
+            "first_data_timeout_seconds",
+            "idle_timeout_seconds",
+            "total_timeout_seconds",
+            "cleanup_timeout_seconds",
+        }
+        unknown = set(values) - allowed
+        if unknown:
+            raise ValueError(f"unknown Step5 transport configuration fields: {sorted(unknown)}")
+        return cls(**values)
+
+    @property
+    def minimum_dispatch_seconds(self) -> float:
+        """Reserve a first-data and idle window unless the caller set a shorter explicit total."""
+
+        return min(self.first_data_timeout_seconds + self.idle_timeout_seconds, self.total_timeout_seconds)
+
+    def effective_total_seconds(self, *remaining_limits: float) -> float:
+        limits = [self.total_timeout_seconds]
+        for value in remaining_limits:
+            if value is None:
+                continue
+            if not math.isfinite(value):
+                return 0.0
+            limits.append(value)
+        return max(0.0, min(limits))
+
+    def as_metadata(self) -> Dict[str, Any]:
+        return {
+            "max_tokens": self.max_tokens,
+            "first_data_timeout_seconds": self.first_data_timeout_seconds,
+            "idle_timeout_seconds": self.idle_timeout_seconds,
+            "total_timeout_seconds": self.total_timeout_seconds,
+            "cleanup_timeout_seconds": self.cleanup_timeout_seconds,
+        }
+
+
+class Step5TransportError(RuntimeError):
+    """A local transport failure that is not proof of a remote terminal state."""
+
+    def __init__(self, message: str, response: Dict[str, Any] | None = None, *, failure_kind: str = "unknown"):
+        super().__init__(message)
+        self.response = response if isinstance(response, dict) else {}
+        self.failure_kind = failure_kind
+        self.detailed_failure_kind = failure_kind
+
+
+class Step5Client:
+    def __init__(
+        self,
+        script_path: Path,
+        timeout_seconds: int | float | None = None,
+        *,
+        guard: ModeGuard | None = None,
+        endpoint: str | None = None,
+        credential_path: Path | None = None,
+        transport_config: Step5TransportConfig | Dict[str, Any] | None = None,
+        hard_deadline: datetime | None = None,
+        clock: Any | None = None,
+        hard_deadline_monotonic: float | None = None,
+        bounded_process: bool = False,
+    ) -> None:
+        self.script_path = Path(script_path)
+        config = transport_config if isinstance(transport_config, Step5TransportConfig) else Step5TransportConfig.from_mapping(transport_config)
+        if timeout_seconds is not None:
+            config = Step5TransportConfig(
+                max_tokens=config.max_tokens,
+                first_data_timeout_seconds=config.first_data_timeout_seconds,
+                idle_timeout_seconds=config.idle_timeout_seconds,
+                total_timeout_seconds=timeout_seconds,
+                cleanup_timeout_seconds=config.cleanup_timeout_seconds,
+            )
+        self.transport_config = config
+        self.timeout_seconds = config.total_timeout_seconds
+        self.guard = guard
+        self.endpoint = endpoint
+        self.credential_path = credential_path
+        self.hard_deadline = hard_deadline
+        self.clock = clock
+        self.hard_deadline_monotonic = hard_deadline_monotonic
+        self.bounded_process = bounded_process
+        if hard_deadline is not None and hard_deadline.tzinfo is None:
+            raise ValueError("hard_deadline must be timezone-aware")
+        if hard_deadline_monotonic is not None and (
+            isinstance(hard_deadline_monotonic, bool)
+            or not isinstance(hard_deadline_monotonic, (int, float))
+            or not math.isfinite(hard_deadline_monotonic)
+        ):
+            raise ValueError("hard_deadline_monotonic must be a finite number")
+
+    def _remaining_limits(self) -> List[float]:
+        limits: List[float] = []
+        if self.hard_deadline is not None:
+            clock = self.clock or (lambda: datetime.now(timezone.utc))
+            limits.append((self.hard_deadline - clock()).total_seconds() - self.transport_config.cleanup_timeout_seconds)
+        if self.hard_deadline_monotonic is not None:
+            limits.append(self.hard_deadline_monotonic - time.monotonic() - self.transport_config.cleanup_timeout_seconds)
+        return limits
+
+    def _environment(self, total_seconds: float) -> Dict[str, str]:
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key.upper() not in {
+                "OPENAI_API_KEY",
+                "CODEX_API_KEY",
+                "STEP5_API_KEY",
+                "STEPTHESIS_API_KEY",
+                "OPENAI_BASE_URL",
+                "OPENAI_API_BASE",
+                "CODEX_API_BASE",
+            }
+        }
+        env.update(
+            {
+                "RETHLAS_STEP5_FIRST_DATA_TIMEOUT_SECONDS": _number_text(self.transport_config.first_data_timeout_seconds),
+                "RETHLAS_STEP5_IDLE_TIMEOUT_SECONDS": _number_text(self.transport_config.idle_timeout_seconds),
+                "RETHLAS_STEP5_TOTAL_TIMEOUT_SECONDS": _number_text(total_seconds),
+                "RETHLAS_STEP5_CLEANUP_TIMEOUT_SECONDS": _number_text(self.transport_config.cleanup_timeout_seconds),
+            }
+        )
+        return env
+
+    def request(self, messages: List[Dict[str, str]], max_tokens: int | None = None) -> Dict[str, Any]:
         if self.guard is not None:
             self.guard.authorize("step5_transport", "normal")
+        if max_tokens is None:
+            max_tokens = self.transport_config.max_tokens
+        if type(max_tokens) is not int or max_tokens <= 0:
+            raise ValueError("max_tokens must be a positive integer")
+        total_seconds = self.transport_config.effective_total_seconds(*self._remaining_limits())
+        if total_seconds < self.transport_config.minimum_dispatch_seconds:
+            response = {
+                "ok": False,
+                "http_status": 0,
+                "failure_kind": "insufficient_time",
+                "terminal_state": "not_sent",
+                "error": "insufficient time before the earliest hard deadline",
+                "deadlines": {**self.transport_config.as_metadata(), "effective_total_timeout_seconds": total_seconds},
+                "exit_stage": "preflight",
+            }
+            raise Step5TransportError(
+                "insufficient time before the earliest hard deadline",
+                response,
+                failure_kind="insufficient_time",
+            )
         payload = {"messages": messages, "max_tokens": max_tokens}
-        completed = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(self.script_path),
-                "-DefaultMaxTokens",
-                str(max_tokens),
-                "-TimeoutSeconds",
-                str(self.timeout_seconds),
-            ],
-            input=json.dumps(payload, ensure_ascii=False),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=self.timeout_seconds + 30,
-            check=False,
-        )
-        stdout = completed.stdout.strip()
+        command = [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(self.script_path),
+            "-DefaultMaxTokens",
+            str(max_tokens),
+            "-TimeoutSeconds",
+            _number_text(total_seconds),
+        ]
+        if self.endpoint is not None:
+            command.extend(["-Endpoint", self.endpoint])
+        if self.credential_path is not None:
+            command.extend(["-CredentialPath", str(self.credential_path)])
+        env = self._environment(total_seconds)
+        outer_timeout = total_seconds + self.transport_config.cleanup_timeout_seconds
+        try:
+            if self.bounded_process:
+                process = BoundedProcess(
+                    command,
+                    env=env,
+                    text=True,
+                    encoding="utf-8",
+                    cleanup_timeout=self.transport_config.cleanup_timeout_seconds,
+                ).start()
+                stdout, stderr = process.communicate(input=json.dumps(payload, ensure_ascii=False), timeout=outer_timeout)
+                completed = SimpleNamespace(returncode=process.returncode, stdout=stdout, stderr=stderr)
+            else:
+                completed = subprocess.run(
+                    command,
+                    input=json.dumps(payload, ensure_ascii=False),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=outer_timeout,
+                    check=False,
+                    env=env,
+                )
+        except subprocess.TimeoutExpired as exc:
+            raise Step5TransportError(
+                "Step5 wrapper exceeded the outer transport and cleanup deadline",
+                {
+                    "ok": False,
+                    "http_status": 0,
+                    "failure_kind": "outer_timeout",
+                    "terminal_state": "unknown",
+                    "error": "local outer timeout; remote terminal state is unknown",
+                    "exit_stage": "outer_timeout",
+                    "elapsed_seconds": getattr(exc, "timeout", outer_timeout),
+                    "deadlines": {**self.transport_config.as_metadata(), "effective_total_timeout_seconds": total_seconds},
+                },
+                failure_kind="outer_timeout",
+            ) from None
+        except OSError as exc:
+            raise Step5TransportError(
+                "Step5 wrapper could not be started",
+                {
+                    "ok": False,
+                    "http_status": 0,
+                    "failure_kind": "process_start_failed",
+                    "terminal_state": "not_sent",
+                    "error": type(exc).__name__,
+                    "exit_stage": "process_start",
+                },
+                failure_kind="process_start_failed",
+            ) from None
+        stdout = (completed.stdout or "").strip()
         if not stdout:
-            raise RuntimeError(
-                f"Step 5 wrapper returned no JSON (exit={completed.returncode}): {completed.stderr[-1000:]}"
+            raise Step5TransportError(
+                f"Step 5 wrapper returned no JSON (exit={completed.returncode})",
+                {
+                    "ok": False,
+                    "http_status": 0,
+                    "failure_kind": "unknown",
+                    "terminal_state": "unknown",
+                    "error": "wrapper produced no JSON terminal receipt",
+                    "exit_code": completed.returncode,
+                    "exit_stage": "wrapper_exit",
+                },
+                failure_kind="unknown",
             )
         try:
             result = json.loads(stdout)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"Step 5 wrapper returned invalid JSON: {stdout[:1000]}") from exc
+        except json.JSONDecodeError:
+            raise Step5TransportError(
+                "Step 5 wrapper returned invalid JSON",
+                {
+                    "ok": False,
+                    "http_status": 0,
+                    "failure_kind": "malformed_wrapper_json",
+                    "terminal_state": "unknown",
+                    "error": "wrapper stdout was not valid JSON",
+                    "exit_code": completed.returncode,
+                    "exit_stage": "wrapper_json_parse",
+                },
+                failure_kind="malformed_wrapper_json",
+            ) from None
         if not isinstance(result, dict):
-            raise RuntimeError("Step 5 wrapper returned a non-object JSON response")
+            raise Step5TransportError(
+                "Step 5 wrapper returned a non-object JSON response",
+                {
+                    "ok": False,
+                    "http_status": 0,
+                    "failure_kind": "invalid_response",
+                    "terminal_state": "unknown",
+                    "error": "wrapper JSON was not an object",
+                    "exit_code": completed.returncode,
+                    "exit_stage": "wrapper_json_parse",
+                },
+                failure_kind="invalid_response",
+            )
         if type(result.get("ok")) is not bool:
-            raise RuntimeError("Step 5 wrapper response ok must be a boolean")
+            raise Step5TransportError(
+                "Step 5 wrapper response ok must be a boolean",
+                {
+                    "ok": False,
+                    "http_status": 0,
+                    "failure_kind": "invalid_response",
+                    "terminal_state": "unknown",
+                    "error": "wrapper response omitted a boolean ok field",
+                    "exit_code": completed.returncode,
+                    "exit_stage": "wrapper_json_parse",
+                },
+                failure_kind="invalid_response",
+            )
         if completed.returncode != 0 and result.get("ok") is True:
-            raise RuntimeError(f"Step 5 wrapper exit={completed.returncode} but reported ok=true")
+            raise Step5TransportError(
+                f"Step 5 wrapper exit={completed.returncode} but reported ok=true",
+                {
+                    "ok": False,
+                    "http_status": 0,
+                    "failure_kind": "invalid_response",
+                    "terminal_state": "unknown",
+                    "error": "wrapper exit status contradicts its success receipt",
+                    "exit_code": completed.returncode,
+                    "exit_stage": "wrapper_exit",
+                },
+                failure_kind="invalid_response",
+            )
         return result
+
+
+def _number_text(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else format(float(value), ".15g")
 
 
 def extract_json_object(content: str) -> Dict[str, Any]:
@@ -432,4 +721,17 @@ def validate_reasoning_response(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("branch must be non-empty")
     if not payload["proof_or_counterexample"].strip():
         raise ValueError("proof_or_counterexample must be non-empty")
+    if "handoff_decision" in payload:
+        if payload["handoff_decision"] not in {"adopt", "reject"}:
+            raise ValueError("handoff_decision must be adopt or reject")
+        if "handoff_location" in payload and (
+                not isinstance(payload["handoff_location"], str) or not payload["handoff_location"].strip()):
+            raise ValueError("handoff_location must be a non-empty string when present")
+        if "handoff_reason" in payload and (
+                not isinstance(payload["handoff_reason"], str) or not payload["handoff_reason"].strip()):
+            raise ValueError("handoff_reason must be a non-empty string when present")
+        if payload["handoff_decision"] == "reject" and not payload.get("handoff_reason"):
+            raise ValueError("handoff rejection requires a reason")
+    elif "handoff_location" in payload or "handoff_reason" in payload:
+        raise ValueError("handoff response fields require handoff_decision")
     return payload

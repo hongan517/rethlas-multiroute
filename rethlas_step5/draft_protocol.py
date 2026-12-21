@@ -38,7 +38,7 @@ def normalize_statement_identity(statement: str) -> str:
     return statement.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
-def parse_blueprint_statement(markdown: str) -> str:
+def parse_blueprint_statement(markdown: str, *, stop_at_secondary_heading: bool = False) -> str:
     if not isinstance(markdown, str):
         raise DraftProtocolError("blueprint must be text")
     lines = normalize_statement_identity(markdown).split("\n")
@@ -48,7 +48,9 @@ def parse_blueprint_statement(markdown: str) -> str:
         raise DraftProtocolError("blueprint must contain a ## statement section")
     start = starts[0] + 1
     end = next(
-        (index for index in range(start, len(lines)) if re.fullmatch(r"##[ \t]+proof[ \t]*", lines[index].strip())),
+        (index for index in range(start, len(lines))
+         if re.fullmatch(r"##[ \t]+proof[ \t]*", lines[index].strip())
+         or (stop_at_secondary_heading and re.fullmatch(r"##[ \t]+\S.*", lines[index].strip()))),
         len(lines),
     )
     statement = normalize_statement_identity("\n".join(lines[start:end]))

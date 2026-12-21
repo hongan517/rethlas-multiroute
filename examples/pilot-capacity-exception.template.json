@@ -1,0 +1,13 @@
+{
+  "format": "rethlas-pilot-capacity-exception-v1",
+  "exception_id": "REPLACE_WITH_UNIQUE_EXCEPTION_ID",
+  "batch_id": "REPLACE_WITH_NEW_PILOT_BATCH_ID",
+  "old_attempt_id": "REPLACE_WITH_BOUND_OLD_ATTEMPT_ID",
+  "old_status_summary": "REPLACE_WITH_CANONICAL_HASH_OF_BOUND_OLD_STATUS",
+  "quota_pool": "step5-main",
+  "max_inflight": 1,
+  "authorized_by": "REPLACE_WITH_AUTHORIZER",
+  "revoked": false,
+  "expires_at": "REPLACE_WITH_ABSOLUTE_EXPIRY_NO_LATER_THAN_HARD_CUTOFF",
+  "config_sha256": "REPLACE_WITH_FINAL_CONFIG_CANONICAL_SHA256"
+}

@@ -188,6 +188,99 @@ def test_peak_inflight_is_bounded_by_explicit_limit(tmp_path, limit):
     assert len(store.runs()) == 3
 
 
+def test_empty_route_selection_dispatches_nothing(tmp_path):
+    store = make_group(tmp_path, concurrency=1)
+    clients = {r: FakeClient(r, delay=0) for r in "ABC"}
+    result = MultirouteScheduler(store, clients, concurrency=1).run_round(1, routes=[])
+    assert result["candidates"] == {}
+    assert result["runs"] == {}
+    assert result["peak_inflight"] == 0
+    assert store.runs() == []
+    assert store._rows("requests.jsonl") == []
+    assert all(client.seen == [] for client in clients.values())
+
+
+def test_peak_inflight_is_per_round(tmp_path):
+    store = make_group(tmp_path, concurrency=3)
+    barrier = threading.Barrier(3)
+
+    class FirstRoundBarrierClient(FakeClient):
+        def request(self, prompt, snapshot):
+            if prompt["cycle"] == 1:
+                barrier.wait(timeout=5)
+            return super().request(prompt, snapshot)
+
+    scheduler = MultirouteScheduler(store, {r: FirstRoundBarrierClient(r, delay=0.01) for r in "ABC"}, concurrency=3)
+    first = scheduler.run_round(1)
+    second = scheduler.run_round(2, routes=["A"])
+    assert first["peak_inflight"] == 3
+    assert second["peak_inflight"] == 1
+
+
+def test_reservation_row_links_run_and_cycle(tmp_path):
+    store = make_group(tmp_path, concurrency=1)
+    result = MultirouteScheduler(store, {r: FakeClient(r, delay=0) for r in "ABC"}, concurrency=1).run_round(1, routes=["A"])
+    rows = store._rows("requests.jsonl")
+    assert len(rows) == 2
+    assert all(row["run_id"] == result["runs"]["A"] for row in rows)
+    assert all(row["cycle"] == 1 for row in rows)
+
+
+def test_cross_instance_resume_clears_local_pause_gate(tmp_path):
+    store = make_group(tmp_path, concurrency=1)
+    first = MultirouteScheduler(store, {r: FakeClient(r, delay=0) for r in "ABC"}, concurrency=1)
+    second = MultirouteScheduler(store, {r: FakeClient(r, delay=0) for r in "ABC"}, concurrency=1)
+    first.pause("operator-stop")
+    second.resume()
+    result = first.run_round(1, routes=["A"])
+    assert result["candidates"]["A"]
+    assert result["errors"] == {}
+
+
+@pytest.mark.parametrize("mode", ["round", "pipeline"])
+def test_finish_failure_leases_other_inflight_requests(tmp_path, monkeypatch, mode):
+    store = make_group(tmp_path, concurrency=2)
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    class BlockingClient(FakeClient):
+        def request(self, prompt, snapshot):
+            started.set()
+            release.wait(timeout=5)
+            finished.set()
+            return super().request(prompt, snapshot)
+
+    class WaitingClient(FakeClient):
+        def request(self, prompt, snapshot):
+            assert started.wait(timeout=2)
+            return super().request(prompt, snapshot)
+
+    scheduler = MultirouteScheduler(
+        store, {"A": BlockingClient("A", delay=0), "B": WaitingClient("B", delay=0), "C": FakeClient("C")},
+        concurrency=2)
+    original_finish = scheduler.budget.finish
+
+    def failing_finish(request_id, response, **kwargs):
+        if response and response.get("text") == "proof-B":
+            raise RuntimeError("finish boom")
+        return original_finish(request_id, response, **kwargs)
+
+    monkeypatch.setattr(scheduler.budget, "finish", failing_finish)
+    with pytest.raises(RuntimeError, match="finish boom"):
+        if mode == "round":
+            scheduler.run_round(1, routes=["A", "B"])
+        else:
+            scheduler.run_pipeline({"A": [{"cycle": 1, "stage": "generate"}],
+                                    "B": [{"cycle": 1, "stage": "generate"}]})
+    release.set()
+    assert finished.wait(timeout=5)
+    assert scheduler.budget.summary()["in_flight"] == 0
+    assert scheduler.budget.summary()["pending_reconciliation"] >= 1
+    expected_checkpoint = "pipeline_checkpoint" if mode == "pipeline" else "checkpoint"
+    assert any(event.get("kind") == expected_checkpoint for event in store._rows("events.jsonl"))
+
+
 def test_late_route_initial_snapshot_is_frozen_and_groups_are_isolated(tmp_path):
     store = make_group(tmp_path / "one", "group_one")
     other = make_group(tmp_path / "two", "group_two")
@@ -274,26 +367,39 @@ def test_direct_timeout_lease_is_atomic_with_unknown_transition(tmp_path, monkey
     assert len(store._rows("requests.jsonl")) == 3  # reserve + timeout + reconcile, no reserve B
 
 
-def test_request_timeout_marks_unknown_and_stops_new_dispatch(tmp_path):
+def test_request_timeout_marks_unknown_and_stops_new_dispatch(tmp_path, record_property):
     store = make_group(tmp_path, concurrency=1, request_timeout_seconds=0.05)
     release = threading.Event()
+    started = threading.Event()
+    times = {}
 
     class SlowClient:
         def request(self, prompt, snapshot):
-            release.wait(timeout=2)
+            times["start"] = time.monotonic()
+            started.set()
+            assert release.wait(timeout=10)
+            times["release"] = time.monotonic()
             return {"text": "late", "candidate": {"statement": "S<1", "proof": "late", "assumptions": []}}
 
     scheduler = MultirouteScheduler(store, {r: SlowClient() for r in "ABC"}, concurrency=1)
-    timer = threading.Timer(0.2, release.set)
-    timer.start()
     try:
+        times["dispatch"] = time.monotonic()
         result = scheduler.run_round(1, routes=["A"])
+        times["returned"] = time.monotonic()
+        assert started.wait(timeout=2)
+        assert scheduler.physical_leases()
+        with pytest.raises(MultirouteError, match="physical"):
+            scheduler.run_round(2, routes=["B"])
     finally:
+        times["release_requested"] = time.monotonic()
         release.set()
-        timer.join()
+    assert times["dispatch"] <= times["start"] <= times["returned"] <= times["release_requested"]
+    record_property("timing_monotonic", repr(times))
+    record_property("timeout_seconds", scheduler.request_timeout_seconds)
     assert result["errors"]["A"] == "request timeout"
     assert result["budget"]["pending_reconciliation"] == 1
     assert result["budget"]["in_flight"] == 0
+    assert result["budget"]["completed_or_failed"] == 0
     assert result["candidates"] == {}
 
 

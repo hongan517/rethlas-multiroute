@@ -1,6 +1,6 @@
 # Rethlas Multi-route
 
-基于 Rethlas Step5 单路 Explore 的同题多证明路线协调器。当前交付只包含离线工程实现与验收；真实模型、真实 Worker、Codex、正式验证、终审和数学发布均关闭。
+基于 Rethlas Step5 单路 Explore 的同题多证明路线协调器，并包含联合调度、Step5 推导与技术重试、GPT 审查打回/返修/复审、断点恢复、额度与发送前检查，以及 `p0-three-incremental` 三题增量模式。当前交付只包含离线工程实现与验收；真实模型、真实 Worker、Codex、正式验证、终审和数学发布均默认关闭。
 
 ## 能力与边界
 
@@ -14,6 +14,14 @@
 - 生产证据库要求显式审批密钥；批准事件使用 HMAC 签名，可信历史必须携带由实际历史文件核验后生成的签名清单。测试证据只能进入隔离测试库。
 - 超时取消等待不会杀死物理 Worker；调度器持久化 physical-in-flight 租约，在 Worker 完成或操作者明确放弃前禁止新分派。
 - `multiroute explore` 本轮始终拒绝，即使 `--allow-real true` 或环境变量残留也不建组、不预留额度。
+
+## 当前运行模式
+
+- **早期多路线 Explore**：单路探索与组级协调的离线工程演示；`multiroute explore` 明确禁用，不构成自动 GPT 审查闭环。
+- **联合审查模式**：`scripts/run_joint_rerun.py` 协调 Step5 与 GPT。Step5 负责推导与技术重试；GPT 只在配置启用时审稿，可打回并触发返修和复审。Step5 不能自批，任何模型输出都不会自动进入已证库。
+- **`p0-three-incremental`**：固定三题白名单的增量模式，GPT 预算必须为 0，仅执行 Step5 增量推导，审查另行进行；不能用来任意导入新题单。
+
+真实运行默认关闭。`start`/`resume` 必须显式传入 `--live`，并通过与当前 checkout 绑定的 release receipt、配额、包装器和发送前检查；设置环境变量本身不会获授权。上传版不包含本机实跑授权。
 
 ## 安装
 
@@ -58,7 +66,7 @@ Linux/macOS 使用对应的 `python`/`pip` 即可。运行时无第三方依赖�
 也可回放单个运行：
 
 ```powershell
-.venv\Scripts\hermes-rethlas multiroute replay --history-root C:/path/to/history --problem-id paper_V4_03 --run-id auto_v4_03_partial_selected_20261218T072850Z --output replay.json
+.venv\Scripts\hermes-rethlas multiroute replay --history-root C:/path/to/history --problem-id paper_<problem-id> --run-id auto_<problem>_<timestamp> --output replay.json
 ```
 
 回放输出只含元数据、哈希和计数，不含证明正文。历史成功请求未持久化物理 ID，因此报告明确使用 `run+ordinal` 代理 ID，不冒充真实请求 ID。
@@ -70,6 +78,46 @@ Linux/macOS 使用对应的 `python`/`pip` 即可。运行时无第三方依赖�
 ```
 
 真实 Worker 测试按原策略排除或跳过；`RETHLAS_ALLOW_REAL_WORKER_TESTS` 必须保持未设置。干净交付不包含私有历史资料，依赖这些资料的旧测试会显式跳过，不会用合成数据冒充历史通过。
+
+### E01–E10 端到端离线集成
+
+```powershell
+.venv\Scripts\python scripts/run_multiroute_integration.py --output work/integration-audit
+```
+
+该入口通过正式 `SingleRouteExploreAdapter`、`Step5Runner`、`Ledger`、协议校验、组存储、预算、证据和选版代码运行公开小题；仅最底层 `ScriptedTransport.request` 返回确定性的原始 Step5 响应。原 Explore 与多路线入口共同调用 `auto.build_explore_draft_contract` / `auto.execute_explore_draft`，候选会真实写出 `draft.json` 并登记 Ledger checkpoint。输出包含三路最终 messages、完整驳回/修订/回选链、空响应熔断、1/2/3 并发峰值、两次成果复用演示、去重/跨年期限证据、JUnit 和 E01–E10 验收表。
+
+期限语义为“截止后禁止新建 run 和预算预留”，但截止前已预留的请求仍可完成对账，候选与证据审计仍可落盘；恢复不会刷新截止时间。条件证据必须携带逐项条件包，并保持 `proof_status=conditional`、`publication_scope=conditional_only`。
+
+可选完整回归与只读历史检查：
+
+```powershell
+.venv\Scripts\python scripts/run_multiroute_integration.py --output work/integration-audit-full --full-suite --history-root C:/path/to/history
+```
+
+输出目录必须为新目录或空目录。关键离线用例通过但历史资料或旧严格验收仍不完整时，入口保留 `incomplete` 并返回退出码 2；不会把跳过、缺失历史或 CRLF mismatch 提升为通过。第三方无需私有历史即可复现公开案例；不传 `--history-root` 时 E08/E09 的历史部分明确记为 `blocked`。复用边界见 `docs/MULTIROUTE_INTEGRATION_REUSE.md`。
+
+## 联合调度入口与运行时角色
+
+`scripts/run_joint_rerun.py` 是联合调度器入口，支持 `preflight`、`dry-run`、`start`、`status`、`pause`、`resume`、`stop`、`archive`、`adopt-release` 和 `reset-step5-circuit`。配置、运行根和批次 ID 必须显式提供； dry-run 与 live 使用同一协调器，但 live 还要求 `--live` 和有效 release receipt。
+
+- **Step5**：生成数学候选、执行技术重试和断点恢复；不能审查或批准自己的候选。
+- **GPT**：在启用审查的模式中执行盲审、打回、返修和复审；`p0-three-incremental` 中 GPT 预算为 0。
+- **协调器**：负责固定任务白名单、预算预留、共享 Step5 容量、未知请求对账、额度和发送前门禁。
+- **包装器**：`external/step5_request.ps1` 与 `scripts/step5_request_offline.ps1` 共用 `scripts/step5_request_core.ps1`；生产包装器的端点和凭据必须由参数或环境变量显式提供，离线包装器凭据可选。
+
+示例配置只用于说明字段，未激活且不能直接实跑。联合模式、白名单和预算语义见 `docs/JOINT_RERUN.md`。
+
+## 最小离线验收
+
+在仓库根目录使用本仓库的 Python 环境：
+
+```powershell
+.venv\Scripts\python -c "import rethlas_step5.joint_rerun as j; print(j.__file__)"
+.venv\Scripts\python -m pytest -q tests/test_joint_p0_three.py tests/test_joint_night_26_review.py tests/test_joint_night_recovery.py tests/test_joint_replay.py tests/test_multiroute_core.py tests/test_package_resilience.py
+```
+
+这些测试使用假传输、临时目录和回放数据，不调用真实模型、不读取真实额度、不启动旧驱动。回放 fixture 只保留脱敏元数据，不包含证明正文或原始回执。
 
 ## 单路适配
 
@@ -116,9 +164,15 @@ JSONL 尾行截断只会丢弃不完整的最后一行；已写候选文件但�
 - `rethlas_step5/multiroute_history.py`：只读历史来源链与严格资格检查。
 - `rethlas_step5/history_adapter.py`：独立历史索引只读回放与来源清单哈希核验。
 - `rethlas_step5/multiroute_acceptance.py`：公开小题双演示。
+- `rethlas_step5/multiroute_integration.py`：E01–E10 六节题包、阶段 prompt、假传输与只读历史预览。
+- `rethlas_step5/joint_rerun.py`：联合调度、Step5/GPT 分工、审查返修、恢复、额度与发送前门禁。
+- `rethlas_step5/joint_replay.py`：脱敏回放数据的只读重建与独立计数。
+- `scripts/run_joint_rerun.py`：联合调度器命令行入口。
+- `scripts/run_multiroute_integration.py`：带外部动作哨兵的 E01–E10 离线集成入口。
 - `scripts/check_wsl_safe_fs.py`：跨平台 `safe_fs` 离线隔离检查。
 - `docs/MULTIROUTE_DESIGN.md`：架构与不变量。
-- `docs/OFFLINE_ACCEPTANCE.md`：最终测试计数、历史回放与未执行项。
+- `docs/MULTIROUTE_INTEGRATION_REUSE.md`：原 Explore 与多路线入口的函数复用对照。
+- `docs/OFFLINE_ACCEPTANCE.md`：离线验收命令、判定边界与未执行项。
 - `baseline/REPORT.md`：冻结基线及后续隔离修复记录。
 
 ## 回退
@@ -129,6 +183,10 @@ JSONL 尾行截断只会丢弃不完整的最后一行；已写候选文件但�
 git revert HEAD
 ```
 
-## 尚未验证
+## 已知限制与未验证项
 
-真实并发、Step5 吞吐与证明质量、真实 Worker 双端联调、GPT 接回 Explore 的自动修订闭环，以及任何数学成果的独立审查与发布，均待后续单独授权。当前真实新请求、真实 Worker 启动、正式验证、终审和证明发布数均为 0。
+- 断流或进程失联可能使请求进入 `unknown` 并持续占位；受控的本地占位释放不代表远端请求已取消。
+- 模型通过、GPT 审查通过或工程测试通过，都不能直接进入已证库或构成数学证明。
+- 当前任务范围受固定白名单和预算约束，尚不能任意导入新题单。
+- 上传版没有本机实跑授权，不宣称生产验收或全域审计通过。
+- 真实并发、Step5 吞吐与证明质量、真实 Worker 双端联调，以及任何数学成果的独立审查与发布，均待后续单独授权。当前真实新请求、真实 Worker 启动、正式验证、终审和证明发布数均为 0。

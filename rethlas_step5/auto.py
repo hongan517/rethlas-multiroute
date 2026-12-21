@@ -99,18 +99,43 @@ def validate_allow_conditional(plan: Dict[str, Any], *, default: bool = False) -
     return value
 
 
+EXPLORE_DRAFT_FIELDS = (
+    "branch", "current_conclusion", "proof_or_counterexample", "dependencies",
+    "unresolved_gaps", "proof_status", "conditional_assumptions", "next_step",
+    "blueprint_markdown", "proof",
+)
+
+_DRAFT_FIELD_SHAPES = {
+    "branch": "string",
+    "current_conclusion": "string",
+    "proof_or_counterexample": "string",
+    "dependencies": "string[]",
+    "unresolved_gaps": "string[]",
+    "proof_status": '"unconditional" | "conditional"',
+    "conditional_assumptions": "string[]",
+    "next_step": "string",
+    "blueprint_markdown": "string",
+    "proof": "string",
+}
+
+
 def validate_auto_draft_response(
-    payload: Dict[str, Any], *, allow_conditional: bool = False
+    payload: Dict[str, Any], *, allow_conditional: bool = False,
+    require_contract_fields: bool = False, allow_partial: bool = False,
 ) -> Dict[str, Any]:
     if type(allow_conditional) is not bool:
         raise ValueError("allow_conditional must be a boolean")
+    if type(require_contract_fields) is not bool or type(allow_partial) is not bool:
+        raise ValueError("draft validation flags must be booleans")
+    if require_contract_fields and (not isinstance(payload, dict) or set(payload) != set(EXPLORE_DRAFT_FIELDS)):
+        raise ValueError("draft must contain exactly the shared Explore contract fields")
     validate_draft_response(payload)
     proof = payload.get("proof")
     if not isinstance(proof, str) or not proof.strip():
         raise ValueError("proof must be non-empty text")
     if proof.strip() not in payload["blueprint_markdown"]:
         raise ValueError("proof must appear verbatim in blueprint_markdown")
-    if payload.get("unresolved_gaps"):
+    if payload.get("unresolved_gaps") and not allow_partial:
         raise ValueError("auto draft must not contain unresolved gaps")
 
     proof_status = payload.get("proof_status", "unconditional")
@@ -136,11 +161,107 @@ def validate_auto_draft_response(
 
 def auto_draft_validator(plan: Dict[str, Any]):
     allow_conditional = validate_allow_conditional(plan)
+    require_contract_fields = plan.get("require_contract_fields", False)
+    allow_partial = plan.get("allow_partial", False)
+    if type(require_contract_fields) is not bool or type(allow_partial) is not bool:
+        raise ValueError("draft protocol flags must be booleans")
 
     def validate(payload: Dict[str, Any]) -> Dict[str, Any]:
-        return validate_auto_draft_response(payload, allow_conditional=allow_conditional)
+        return validate_auto_draft_response(
+            payload, allow_conditional=allow_conditional,
+            require_contract_fields=require_contract_fields, allow_partial=allow_partial)
 
     return validate
+
+
+def build_explore_draft_contract(use_chunked_protocol: bool) -> str:
+    """Return the draft contract shared by auto and multiroute entry points."""
+    if type(use_chunked_protocol) is not bool:
+        raise ValueError("use_chunked_protocol must be a boolean")
+    return _chunked_draft_contract() if use_chunked_protocol else _draft_contract()
+
+
+def execute_explore_draft(
+    runner: Step5Runner,
+    run_dir: Path,
+    reason: str,
+    prompt: str,
+    *,
+    statement: str,
+    plan: Dict[str, Any],
+    use_chunked_protocol: bool,
+    max_attempts: int = 3,
+    persist_draft: bool = True,
+    call_id: str | None = None,
+) -> Dict[str, Any]:
+    """Execute the original Explore draft protocol through a supplied runner.
+
+    Worker blueprint writes and memory updates deliberately remain in the
+    caller.  Both ``auto.run_auto`` and the multiroute adapter use this
+    function, so format parsing, salvage, artifact persistence and protocol
+    validation cannot drift between the two entry points.
+    """
+    if type(use_chunked_protocol) is not bool or type(persist_draft) is not bool:
+        raise ValueError("draft protocol flags must be booleans")
+    if type(max_attempts) is not int or max_attempts < 1:
+        raise ValueError("max_attempts must be a positive integer")
+    run_dir = Path(run_dir)
+    ask_kwargs: Dict[str, Any] = {}
+    if use_chunked_protocol:
+        allowed_extra = plan.get("allowed_extra_assumptions", [])
+        if not isinstance(allowed_extra, list) or not all(isinstance(item, str) for item in allowed_extra):
+            raise ValueError("allowed_extra_assumptions must be a list of strings")
+        ask_kwargs["content_parser"] = lambda content: parse_chunked_draft(
+            content,
+            statement=statement,
+            allowed_extra=allowed_extra,
+        )
+
+        def save_salvage(content: str, draft_call_id: str, error: str) -> None:
+            salvaged = salvage_chunked_draft(content)
+            salvage_dir = run_dir / "draft_salvage"
+            ensure_directory(salvage_dir, run_dir, exist_ok=True, field="draft salvage directory")
+            atomic_write_text(salvage_dir / f"{draft_call_id}.txt", content, root=run_dir)
+            _save_json(
+                salvage_dir / f"{draft_call_id}.json",
+                {"call_id": draft_call_id, "error": error, **salvaged},
+            )
+
+        ask_kwargs["salvage_callback"] = save_salvage
+    draft = runner.ask(
+        reason,
+        prompt,
+        max_tokens=step5_max_tokens(plan),
+        validator=auto_draft_validator(plan),
+        max_attempts=max_attempts,
+        call_id=call_id,
+        **ask_kwargs,
+    )
+    if use_chunked_protocol:
+        raw_content = draft.pop("raw_content", "")
+        save_draft_artifacts(run_dir, raw_content, draft)
+        if not draft.get("review_ready"):
+            checkpoint = {
+                "path": "draft.json",
+                "kind": draft.get("kind"),
+                "open": draft.get("unresolved_gaps", []),
+                "raw_sha256": draft.get("raw_content_sha256"),
+            }
+            runner.ledger.state["artifacts"]["draft_partial"] = checkpoint
+            runner.ledger.save()
+            runner.ledger.set_checkpoint("draft_partial", checkpoint)
+            raise AutoError(
+                "draft saved with unresolved gaps; local recovery only, no verification or publication"
+            )
+        if draft.get("kind") == "counterexample":
+            checkpoint = {"path": "draft.json", "kind": "counterexample"}
+            runner.ledger.set_checkpoint("draft_counterexample", checkpoint)
+            raise AutoError("counterexample candidate saved; separate mathematical review required")
+    elif persist_draft:
+        _save_json(run_dir / "draft.json", draft)
+    if persist_draft:
+        runner.ledger.set_checkpoint("draft", {"path": "draft.json"})
+    return draft
 
 
 def validate_final_review(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -318,19 +439,11 @@ def _references_text(problem: Dict[str, Any]) -> str:
 
 
 def _draft_contract() -> str:
-    return """Return only one JSON object with exactly these fields:
-{
-  "branch": string,
-  "current_conclusion": string,
-  "proof_or_counterexample": string,
-  "dependencies": string[],
-  "unresolved_gaps": string[],
-  "proof_status": "unconditional" | "conditional",
-  "conditional_assumptions": string[],
-  "next_step": string,
-  "blueprint_markdown": string,
-  "proof": string
-}
+    fields = ",\n".join(f'  "{name}": {_DRAFT_FIELD_SHAPES[name]}' for name in EXPLORE_DRAFT_FIELDS)
+    return f"""Return only one JSON object with exactly these fields:
+{{
+{fields}
+}}
 The proof field must be the complete proof text and must appear verbatim in blueprint_markdown. The blueprint must contain ## statement and ## proof sections. Use proof_status="conditional" only when the plan permits conditional proofs and every unproved predecessor is listed explicitly in conditional_assumptions; in that case state in the blueprint that the original claim remains unresolved. An unconditional proof must use proof_status="unconditional" and conditional_assumptions=[]. Do not wrap JSON in markdown fences.
 """
 
@@ -941,8 +1054,7 @@ Recommend the most reliable route, identify the weakest step, and list concrete 
         if guard is not None:
             runner_kwargs["guard"] = guard
         runner = Step5Runner(step5, ledger, run_dir, **runner_kwargs)
-        draft_validator = auto_draft_validator(plan)
-        draft_contract = _chunked_draft_contract() if use_chunked_protocol else _draft_contract()
+        draft_contract = build_explore_draft_contract(use_chunked_protocol)
 
         def make_draft(
             reason: str,
@@ -951,56 +1063,17 @@ Recommend the most reliable route, identify the weakest step, and list concrete 
             pending_label: str | None = None,
             pending_actual_number: int | None = None,
         ) -> Dict[str, Any]:
-            ask_kwargs: Dict[str, Any] = {}
-            if use_chunked_protocol:
-                allowed_extra = plan.get("allowed_extra_assumptions", [])
-                if not isinstance(allowed_extra, list) or not all(isinstance(item, str) for item in allowed_extra):
-                    raise AutoError("allowed_extra_assumptions must be a list of strings")
-                ask_kwargs["content_parser"] = lambda content: parse_chunked_draft(
-                    content,
-                    statement=statement,
-                    allowed_extra=allowed_extra,
-                )
-
-                def save_salvage(content: str, call_id: str, error: str) -> None:
-                    salvaged = salvage_chunked_draft(content)
-                    salvage_dir = run_dir / "draft_salvage"
-                    ensure_directory(salvage_dir, run_dir, exist_ok=True, field="draft salvage directory")
-                    atomic_write_text(salvage_dir / f"{call_id}.txt", content, root=run_dir)
-                    _save_json(
-                        salvage_dir / f"{call_id}.json",
-                        {"call_id": call_id, "error": error, **salvaged},
-                    )
-
-                ask_kwargs["salvage_callback"] = save_salvage
-            draft = runner.ask(
+            draft = execute_explore_draft(
+                runner,
+                run_dir,
                 reason,
                 prompt,
-                max_tokens=step5_max_tokens(plan),
-                validator=draft_validator,
+                statement=statement,
+                plan=plan,
+                use_chunked_protocol=use_chunked_protocol,
                 max_attempts=3,
-                **ask_kwargs,
+                persist_draft=False,
             )
-            if use_chunked_protocol:
-                raw_content = draft.pop("raw_content", "")
-                save_draft_artifacts(run_dir, raw_content, draft)
-                if not draft.get("review_ready"):
-                    checkpoint = {
-                        "path": "draft.json",
-                        "kind": draft.get("kind"),
-                        "open": draft.get("unresolved_gaps", []),
-                        "raw_sha256": draft.get("raw_content_sha256"),
-                    }
-                    ledger.state["artifacts"]["draft_partial"] = checkpoint
-                    ledger.save()
-                    ledger.set_checkpoint("draft_partial", checkpoint)
-                    raise AutoError(
-                        "draft saved with unresolved gaps; local recovery only, no verification or publication"
-                    )
-                if draft.get("kind") == "counterexample":
-                    checkpoint = {"path": "draft.json", "kind": "counterexample"}
-                    ledger.set_checkpoint("draft_counterexample", checkpoint)
-                    raise AutoError("counterexample candidate saved; separate mathematical review required")
             if mode == "explore":
                 artifact = worker.write_blueprint(
                     problem_id,

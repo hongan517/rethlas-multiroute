@@ -96,6 +96,16 @@ def test_cross_instance_last_slot_race_has_one_winner(tmp_path):
     assert BudgetLedger(GroupStore.open(tmp_path)).summary()["reserved"] == 1
 
 
+def test_default_budget_uses_frozen_group_concurrency(tmp_path):
+    data = group_data()
+    data["config"] = {"request_limit": 6, "concurrency": 3}
+    store = GroupStore.create(tmp_path, data)
+    store.add_route(route_data("A"))
+    budget = BudgetLedger(store)
+    assert budget.configured_concurrency == 3
+    assert budget.summary()["effective_concurrency"] == 3
+
+
 def test_pause_is_persistent_across_ledger_instances(tmp_path):
     store, budget = setup_budget(tmp_path, limit=3)
     budget.pause("operator-stop")

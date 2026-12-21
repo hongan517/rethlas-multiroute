@@ -1,0 +1,19 @@
+{
+  "format": "rethlas-batch-authorization-v1",
+  "batch_id": "REPLACE_WITH_NEW_PILOT_BATCH_ID",
+  "user_confirmed": false,
+  "authorized_by": "REPLACE_WITH_AUTHORIZER",
+  "config_sha256": "REPLACE_WITH_FINAL_CONFIG_CANONICAL_SHA256",
+  "absolute_cutoff": "REPLACE_WITH_ABSOLUTE_CUTOFF",
+  "gpt_no_new_tasks": "REPLACE_30_MINUTES_BEFORE_HARD_CUTOFF",
+  "budgets": {
+    "gpt": 1,
+    "step5": 5,
+    "step5_by_problem": {
+      "V4_03": 5
+    }
+  },
+  "scope": "pilot-v4-03",
+  "pilot_stages": "ABC",
+  "wrapper_sha256": "REPLACE_WITH_VERSIONED_ADAPTER_SHA256"
+}

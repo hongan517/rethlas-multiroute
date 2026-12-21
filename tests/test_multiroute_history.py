@@ -39,7 +39,7 @@ def evidence_entry(problem_id, *, dependencies=None, statement=None, proof=None)
     statement_sha = hashlib.sha256(statement.encode("utf-8")).hexdigest()
     run_id = "auto_R1"
     actual = verification_envelope(f"paper_{problem_id}", run_id, statement_sha, proof_sha)
-    actual["name"] = "actual_1"
+    actual.update({"name": "actual_1", "reviewer": "actual-reviewer", "reviewer_version": "actual-1"})
     negative = verification_envelope(
         f"paper_{problem_id}", run_id, statement_sha, proof_sha, verdict="wrong")
     negative["name"] = "nc_1"

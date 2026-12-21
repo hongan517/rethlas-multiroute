@@ -10,7 +10,7 @@ from .multiroute import FileLock, MultirouteError, atomic_json, read_json, requi
 
 
 class BudgetLedger:
-    def __init__(self, store, request_limit=None, concurrency=1):
+    def __init__(self, store, request_limit=None, concurrency=None):
         self.store = store
         configured = store.read_group()["config"]
         self.request_limit = configured.get("request_limit") if request_limit is None else request_limit
@@ -81,6 +81,7 @@ class BudgetLedger:
             new_ids = set()
             inherited_ids = set()
             empty = 0
+            failure_kinds = {}
             for event in latest.values():
                 new_ids.add(event["request_id"])
                 source_ids.add(event["request_id"])
@@ -89,6 +90,9 @@ class BudgetLedger:
                 if event["status"] in ("pending_reconciliation", "in_flight"):
                     continue
                 empty += event.get("empty_body", False)
+                kind = event.get("failure_kind")
+                if kind:
+                    failure_kinds[kind] = failure_kinds.get(kind, 0) + 1
             consecutive = 0
             for event in reversed(events[state["empty_circuit_reset_after"]:]):
                 if event.get("event") != "result":
@@ -105,14 +109,20 @@ class BudgetLedger:
                     "new_calls": len(new_ids), "inherited_calls": len(inherited_ids),
                     "source_call_count": len(source_ids | new_ids), "in_flight": active,
                     "pending_reconciliation": pending, "empty_bodies": empty,
+                    "failure_kinds": failure_kinds,
                     "effective_concurrency": effective, "paused_reason": paused_reason,
                     "remaining": max(0, self.request_limit - reserved)}
 
-    def reserve(self, route_id, stage, inherited_ids=None, retry_of=None, client_id=None):
+    def reserve(self, route_id, stage, inherited_ids=None, retry_of=None, client_id=None,
+                run_id=None, cycle=None):
         self.store.assert_within_deadline()
         self.store.route(route_id)
         if not isinstance(stage, str) or not stage:
             raise MultirouteError("invalid request stage")
+        if run_id is not None:
+            require_id(run_id, "run_id")
+        if cycle is not None and (type(cycle) is not int or cycle < 1):
+            raise MultirouteError("invalid request cycle")
         with self._lock, FileLock(self.store.path / ".lock"):
             # All authorization checks must run after acquiring the shared
             # lock: pause, lease, or deadline state may have changed while waiting.
@@ -149,6 +159,7 @@ class BudgetLedger:
                 raise MultirouteError("retry source is missing")
             now = datetime.now(timezone.utc).isoformat()
             row = {"request_id": request_id, "route_id": route_id, "stage": stage,
+                   "run_id": run_id, "cycle": cycle,
                    "event": "reserve", "status": "in_flight", "reserved_at_utc": now,
                    "started_at_utc": now, "finished_at_utc": None,
                    "inherited_ids": sorted(inherited), "retry_of": retry_of,
@@ -196,24 +207,55 @@ class BudgetLedger:
             self.store._append_unlocked("requests.jsonl", row)
             return row
 
-    def finish(self, request_id, response, technical_error=None):
+    def finish(self, request_id, response, technical_error=None, failure_kind=None):
         if response is None:
             response = {}
         if not isinstance(response, dict):
             raise MultirouteError("invalid response envelope")
-        text = response.get("text")
-        empty = technical_error is None and (not isinstance(text, str) or not text.strip())
+        text = response.get("content", response.get("text"))
+        error_type = str(response.get("error_type", ""))
+        error = str(response.get("error", ""))
+        empty = (
+            failure_kind == "empty_sse"
+            or error_type.casefold() == "emptyresponsebody"
+            or "emptyresponsebody" in error_type.casefold()
+            or "no assistant content" in error.casefold()
+            or (technical_error is None and (not isinstance(text, str) or not text.strip()))
+        )
+        raw_body_length = response.get("raw_body_length")
+        if type(raw_body_length) is not int:
+            raw_body = response.get("raw_body")
+            if isinstance(raw_body, bytes):
+                raw_body_length = len(raw_body)
+            elif isinstance(raw_body, str):
+                raw_body_length = len(raw_body.encode("utf-8"))
+            else:
+                raw_body_length = None
+        body_length = raw_body_length if raw_body_length is not None else (len(text) if isinstance(text, str) else 0)
+        if technical_error is not None:
+            resolved_kind = failure_kind or ("empty_sse" if empty else "technical")
+            status = "failed"
+        else:
+            resolved_kind = failure_kind or ("empty_body" if empty else None)
+            status = "completed"
         return self._transition(
-            request_id, "result", "failed" if technical_error else "completed",
+            request_id, "result", status,
             finished_at_utc=datetime.now(timezone.utc).isoformat(),
-            body_length=len(text) if isinstance(text, str) else 0,
+            body_length=body_length,
+            body_length_source="raw_body_length" if raw_body_length is not None else "content_text",
+            raw_body_length=raw_body_length,
+            http_status=response.get("http_status"),
+            model=response.get("model"),
+            upstream_request_id=response.get("request_id"),
             finish_reason=response.get("finish_reason"),
             stream_events=response.get("stream_events", {}),
-            token_stats=response.get("token_stats", {}),
+            token_stats=response.get("usage", response.get("token_stats", {})),
             empty_body=empty, technical_error=technical_error,
+            error_type=response.get("error_type"),
+            error=response.get("error"),
             single_route_run_id=response.get("single_route_run_id"),
             single_route_call_id=response.get("single_route_call_id"),
-            failure_kind="technical" if technical_error else ("empty_body" if empty else None),
+            failure_kind=resolved_kind,
         )
 
     def mark_unknown(self, request_id, reason, *, physical_lease=None):

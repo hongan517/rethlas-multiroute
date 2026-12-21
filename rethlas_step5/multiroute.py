@@ -20,6 +20,24 @@ class MultirouteError(ValueError):
     pass
 
 
+REVIEW_FINDING_FIELDS = ("issues", "gaps")
+
+
+def validate_review_findings(review):
+    if not isinstance(review, dict) or review.get("verdict") not in ("correct", "reject"):
+        raise MultirouteError("invalid review verdict")
+    fields = REVIEW_FINDING_FIELDS
+    if "critical_errors" in review:
+        fields += ("critical_errors",)
+    for field in fields:
+        findings = review.get(field)
+        if not isinstance(findings, list) or any(not isinstance(item, str) for item in findings):
+            raise MultirouteError(f"invalid review {field}")
+        if review["verdict"] == "correct" and findings:
+            raise MultirouteError(f"a correct review must have empty {field}")
+    return review["verdict"]
+
+
 def canonical_bytes(value) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
@@ -38,6 +56,13 @@ def require_bool(value, name):
     if type(value) is not bool:
         raise MultirouteError(f"{name} must be a JSON boolean")
     return value
+
+
+def _is_placeholder_reviewer(value):
+    if not isinstance(value, str) or not value.strip():
+        return True
+    normalized = re.sub(r"[^a-z0-9]+", "", value.casefold())
+    return normalized in {"independent", "independentreviewer", "samemodel", "step5samemodel"}
 
 
 def _lstat(path: Path):
@@ -226,8 +251,9 @@ class FileLock:
 
 
 class GroupStore:
-    def __init__(self, root: Path, data: dict):
+    def __init__(self, root: Path, data: dict, clock=None):
         self.path = Path(root)
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
         require_id(data["problem_id"], "problem_id")
         require_id(data["group_id"], "group_id")
         for key in ("statement", "allowed_references", "forbidden", "config", "initial_snapshot", "deadline_utc"):
@@ -247,8 +273,8 @@ class GroupStore:
         self._lock = threading.RLock()
 
     @classmethod
-    def create(cls, root: Path, data: dict) -> "GroupStore":
-        store = cls(root, data)
+    def create(cls, root: Path, data: dict, clock=None) -> "GroupStore":
+        store = cls(root, data, clock=clock)
         root = Path(root)
         root_existed = root.exists()
         root_was_empty = root_existed and not any(root.iterdir())
@@ -297,7 +323,7 @@ class GroupStore:
         return store
 
     @classmethod
-    def open(cls, root: Path) -> "GroupStore":
+    def open(cls, root: Path, clock=None) -> "GroupStore":
         root = Path(root)
         with FileLock(root / ".lock"):
             if (root / "creation_failure.json").exists():
@@ -307,7 +333,7 @@ class GroupStore:
                 ("problem_id", "group_id", "statement", "allowed_references", "forbidden", "config", "initial_snapshot", "deadline_utc")})
             if data.get("identity_hash") != expected_identity:
                 raise MultirouteError("group identity metadata corruption")
-            store = cls(root, data)
+            store = cls(root, data, clock=clock)
             if canonical_hash(data["statement"]) != data["statement_sha256"]:
                 raise MultirouteError("statement hash mismatch")
             if canonical_hash(data["config"]) != data["config_sha256"]:
@@ -372,7 +398,7 @@ class GroupStore:
         return parsed.astimezone(timezone.utc)
 
     def assert_within_deadline(self):
-        if datetime.now(timezone.utc) >= self._parse_deadline(self.data["deadline_utc"]):
+        if self._clock() >= self._parse_deadline(self.data["deadline_utc"]):
             raise MultirouteError("group deadline exceeded")
 
     def assert_identity(self, data: dict):
@@ -430,7 +456,7 @@ class GroupStore:
         return rows
 
     def _append(self, name, row):
-        with self._lock, FileLock(self.path / ".lock"):
+        with FileLock(self.path / ".lock"), self._lock:
             self._append_unlocked(name, row)
 
     def _append_unlocked(self, name, row):
@@ -527,7 +553,7 @@ class GroupStore:
 
     def register_run(self, run_id, route_id, parent_candidate=None, resume=False):
         require_id(run_id, "run_id")
-        with self._lock, FileLock(self.path / ".lock"):
+        with FileLock(self.path / ".lock"), self._lock:
             self.route(route_id)
             old = self.runs()
             known = next((r for r in old if r["run_id"] == run_id), None)
@@ -537,6 +563,7 @@ class GroupStore:
                 if not resume:
                     raise MultirouteError("run id already exists")
                 return self.validate_run_resume(run_id, route_id)
+            self.assert_within_deadline()
             row = {"run_id": run_id, "route_id": route_id, "problem_id": self.data["problem_id"],
                    "group_id": self.data["group_id"], "parent_candidate": parent_candidate}
             if parent_candidate is not None:
@@ -566,7 +593,7 @@ class GroupStore:
                "problem_id": self.data["problem_id"], "group_id": self.data["group_id"],
                "content_hash": digest}
         path = self.path / "candidates" / f"{candidate_id}.json"
-        with self._lock, FileLock(self.path / ".lock"):
+        with FileLock(self.path / ".lock"), self._lock:
             if path.exists():
                 old = read_json(path, root=self.path)
                 if canonical_hash(old) != canonical_hash(row):
@@ -594,6 +621,42 @@ class GroupStore:
         except MultirouteError as exc:
             raise MultirouteError("missing or unreadable candidate") from exc
         return self._validate_candidate(candidate, candidate_id)
+
+    def select_reviewed_candidate(self, candidate_ids, reviews, reason):
+        """Select only a candidate whose exact content has a correct bound review."""
+        if not isinstance(candidate_ids, list) or any(not isinstance(value, str) for value in candidate_ids):
+            raise MultirouteError("candidate_ids must be a list of strings")
+        if not isinstance(reviews, list) or any(not isinstance(value, dict) for value in reviews):
+            raise MultirouteError("reviews must be a list of bound review records")
+        if not isinstance(reason, str) or not reason.strip():
+            raise MultirouteError("selection reason is required")
+        candidates = [self.load_candidate(candidate_id) for candidate_id in candidate_ids]
+        by_id = {candidate["candidate_id"]: candidate for candidate in candidates}
+        verdicts = {}
+        for review in reviews:
+            candidate_id = review.get("candidate_id")
+            if candidate_id not in by_id:
+                raise MultirouteError("review does not belong to a supplied candidate")
+            candidate = by_id[candidate_id]
+            for field in ("reviewer", "reviewer_version"):
+                if not isinstance(review.get(field), str) or not review[field].strip():
+                    raise MultirouteError(f"selection requires review {field}")
+            if _is_placeholder_reviewer(review["reviewer"]):
+                raise MultirouteError("selection requires an explicit reviewer identity")
+            if review.get("candidate_sha256") != canonical_hash(candidate) or review.get("route_id") != candidate["route_id"]:
+                raise MultirouteError("review content binding mismatch")
+            verdict = validate_review_findings(review)
+            if candidate_id in verdicts and verdicts[candidate_id] != verdict:
+                raise MultirouteError("conflicting reviews for candidate")
+            verdicts[candidate_id] = verdict
+        eligible = [candidate["candidate_id"] for candidate in candidates
+                    if verdicts.get(candidate["candidate_id"]) == "correct"
+                    and candidate.get("exploration_status") == "complete_candidate"
+                    and candidate.get("complete_proof_eligible") is True]
+        if any(candidate.get("exploration_status") == "partial" or candidate.get("complete_proof_eligible") is not True
+               for candidate in candidates):
+            raise MultirouteError("partial or incomplete candidates cannot be selected as complete proofs")
+        return self.select(eligible[-1:], reason)
 
     def select(self, candidate_ids, reason):
         candidates = [self.load_candidate(cid) for cid in candidate_ids]

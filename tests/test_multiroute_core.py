@@ -3,11 +3,15 @@ import os
 import subprocess
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from rethlas_step5.multiroute import FileLock, GroupStore, MultirouteError, canonical_hash
+
+
+_GROUP_DEADLINE = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat().replace("+00:00", "Z")
 
 
 def group_data():
@@ -19,7 +23,7 @@ def group_data():
         "forbidden": ["target theorem"],
         "config": {"request_limit": 3, "concurrency": 1},
         "initial_snapshot": {"approved": []},
-        "deadline_utc": "2027-01-01T00:00:00Z",
+        "deadline_utc": _GROUP_DEADLINE,
     }
 
 

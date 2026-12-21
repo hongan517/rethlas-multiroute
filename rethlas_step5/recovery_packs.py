@@ -187,6 +187,19 @@ def load_evidence_record(project_root: Path, problem_id: str) -> Dict[str, Any] 
     else:
         run_dir = _run_dir(project_root, problem_id)
     run_id = run_dir.name.removeprefix("auto_")
+    proof_status = library.get("proof_status") or ("conditional" if conditional_assumptions else "unconditional")
+    publication_scope = library.get("publication_scope") or (
+        "conditional_only" if proof_status == "conditional" else "unconditional")
+    if proof_status not in {"conditional", "unconditional"}:
+        raise ValueError("invalid proof_status")
+    if publication_scope not in {"conditional_only", "unconditional"}:
+        raise ValueError("invalid publication_scope")
+    if proof_status == "conditional" and publication_scope != "conditional_only":
+        raise ValueError("conditional proof must remain conditional_only")
+    source_problem_id = library.get("source_problem_id") or problem_id
+    source_run_id = library.get("source_run_id") or run_id
+    if not isinstance(source_problem_id, str) or not isinstance(source_run_id, str):
+        raise ValueError("invalid source identity")
     state = _load_json(run_dir / "state.json") if (run_dir / "state.json").is_file() else None
     report = _load_json(run_dir / "report.json") if (run_dir / "report.json").is_file() else None
     reported_run_dir = report.get("run_dir") if isinstance(report, dict) else None
@@ -251,6 +264,11 @@ def load_evidence_record(project_root: Path, problem_id: str) -> Dict[str, Any] 
         "proof_sha256": proof_sha256,
         "blueprint_sha256": blueprint_sha256,
         "assumptions": actual_assumptions + conditional_assumptions,
+        "source_problem_id": source_problem_id,
+        "source_run_id": source_run_id,
+        "proof_status": proof_status,
+        "conditional_assumptions": conditional_assumptions,
+        "publication_scope": publication_scope,
         "source": _relative(library_path, project_root),
         "run_dir": _relative(run_dir, project_root),
         "review_status": review_status,

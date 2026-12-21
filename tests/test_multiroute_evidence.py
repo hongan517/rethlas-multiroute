@@ -28,10 +28,17 @@ def setup_library(tmp_path, allow_test=True):
 
 def approvals(item):
     actual = {"name": "actual_1", "verdict": "correct", "critical_errors": [], "gaps": [],
+              "reviewer": "actual-reviewer", "reviewer_version": "actual-1",
               "proof_sha256": item["proof_sha256"], "statement_sha256": item["statement_sha256"]}
     final = {"approved": True, "issues": [], "reviewer": "test-independent-reviewer", "reviewer_version": "test-review-1",
              "proof_sha256": item["proof_sha256"], "statement_sha256": item["statement_sha256"]}
     return actual, final
+
+
+def conditional_package(*conditions):
+    return [{"condition": condition, "basis": f"assumption {condition}",
+             "location": "proof hypothesis", "unresolved": True}
+            for condition in conditions]
 
 
 def _store_bytes(store):
@@ -495,9 +502,31 @@ def test_tampered_evidence_origin_cannot_be_cited(tmp_path, field, value):
         lib.reference(item["evidence_id"], "B", "step", [])
 
 
+def test_conditional_submission_requires_bound_condition_package(tmp_path):
+    _, lib = setup_library(tmp_path)
+    with pytest.raises(MultirouteError, match="conditional package"):
+        lib.submit("A", "(P and H) implies Q", "argument", assumptions=["H"],
+                   evidence_type="synthetic_test", trusted_history=False)
+    assert lib.pending() == []
+
+
+def test_conditional_package_tampering_is_rejected_on_reload(tmp_path):
+    store, lib = setup_library(tmp_path)
+    item = lib.submit("A", "(P and H) implies Q", "argument", assumptions=["H"],
+                      conditional_assumptions=conditional_package("H"),
+                      evidence_type="synthetic_test", trusted_history=False)
+    path = store.path / "evidence" / f"{item['evidence_id']}.json"
+    content = json.loads(path.read_text(encoding="utf-8"))
+    content["conditional_assumptions"][0]["basis"] = "forged basis"
+    path.write_text(json.dumps(content), encoding="utf-8")
+    with pytest.raises(MultirouteError, match="integrity mismatch"):
+        lib._get(item["evidence_id"])
+
+
 def test_conditional_evidence_requires_exact_condition_discharge(tmp_path):
     _, lib = setup_library(tmp_path)
     item = lib.submit("A", "(P and H) implies Q", "argument", assumptions=["H"],
+                      conditional_assumptions=conditional_package("H"),
                       evidence_type="synthetic_test", trusted_history=False)
     actual, final = approvals(item)
     item = lib.approve(item["evidence_id"], actual, final, evidence_type="synthetic_test",
@@ -515,6 +544,7 @@ def test_conditional_evidence_requires_exact_condition_discharge(tmp_path):
 def test_reference_rejects_non_list_or_non_string_conditions_without_writes(tmp_path, conditions):
     store, lib = setup_library(tmp_path)
     item = lib.submit("A", "(P and H) implies Q", "argument", assumptions=["H"],
+                      conditional_assumptions=conditional_package("H"),
                       evidence_type="synthetic_test", trusted_history=False)
     actual, final = approvals(item)
     item = lib.approve(item["evidence_id"], actual, final, evidence_type="synthetic_test",
@@ -531,6 +561,7 @@ def test_reference_rejects_non_list_or_non_string_conditions_without_writes(tmp_
 def test_reference_preserves_valid_condition_list_and_writes_one_event(tmp_path):
     store, lib = setup_library(tmp_path)
     item = lib.submit("A", "(P and H) implies Q", "argument", assumptions=["H"],
+                      conditional_assumptions=conditional_package("H"),
                       evidence_type="synthetic_test", trusted_history=False)
     actual, final = approvals(item)
     item = lib.approve(item["evidence_id"], actual, final, evidence_type="synthetic_test",
@@ -547,16 +578,19 @@ def test_reference_preserves_valid_condition_list_and_writes_one_event(tmp_path)
 def test_reference_requires_recursively_merged_dependency_conditions(tmp_path):
     _, lib = setup_library(tmp_path)
     base = lib.submit("A", "base", "proof", assumptions=["H1"],
+                      conditional_assumptions=conditional_package("H1"),
                       evidence_type="route", trusted_history=False)
     actual, final = approvals(base)
     base = lib.approve(base["evidence_id"], actual, final, evidence_type="route",
                        trusted_history=False, source="route")
     child = lib.submit("B", "child", "proof", assumptions=["H2"], dependencies=[base["evidence_id"]],
+                       conditional_assumptions=conditional_package("H2"),
                        evidence_type="route", trusted_history=False)
     actual, final = approvals(child)
     child = lib.approve(child["evidence_id"], actual, final, evidence_type="route",
                         trusted_history=False, source="route")
     leaf = lib.submit("C", "leaf", "proof", assumptions=["H3"], dependencies=[child["evidence_id"]],
+                      conditional_assumptions=conditional_package("H3"),
                       evidence_type="route", trusted_history=False)
     actual, final = approvals(leaf)
     leaf = lib.approve(leaf["evidence_id"], actual, final, evidence_type="route",
@@ -574,8 +608,10 @@ def test_reference_requires_recursively_merged_dependency_conditions(tmp_path):
 def test_review_queue_exports_recursively_merged_conditions(tmp_path):
     _, lib = setup_library(tmp_path)
     base = lib.submit("A", "base", "proof", assumptions=["H1"],
+                      conditional_assumptions=conditional_package("H1"),
                       evidence_type="route", trusted_history=False)
     child = lib.submit("B", "child", "proof", assumptions=["H2"], dependencies=[base["evidence_id"]],
+                       conditional_assumptions=conditional_package("H2"),
                        evidence_type="route", trusted_history=False)
     queue = lib.export_queue()
     exported = next(item for item in queue["pending"] if item["evidence_id"] == child["evidence_id"])
@@ -996,6 +1032,19 @@ def test_evidence_actual_false_flags_and_distinct_reviewer_remain_valid(tmp_path
                    "reviewer_version": "actual-1"})
     assert lib.approve(item["evidence_id"], actual, final, evidence_type="route",
                        trusted_history=False, source="control")["status"] == "approved"
+
+
+@pytest.mark.parametrize("reviewer", ["same-model", "same model", "step5-same-model", "step5 same model",
+                                      "independent-reviewer", "independent reviewer"])
+def test_evidence_approval_rejects_adjacent_actual_reviewer_placeholders(tmp_path, reviewer):
+    _, lib = setup_library(tmp_path)
+    item = lib.submit("A", "S<1", "telescoping")
+    actual, final = approvals(item)
+    actual["reviewer"] = reviewer
+    with pytest.raises(MultirouteError, match="identity"):
+        lib.approve(item["evidence_id"], actual, final, evidence_type="route",
+                    trusted_history=False, source="control")
+    assert lib._get(item["evidence_id"])["status"] == "pending"
 
 
 def trusted_history_setup(tmp_path, entry=None):

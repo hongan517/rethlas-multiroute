@@ -104,6 +104,42 @@ def test_direct_adapter_without_scheduler_keeps_existing_runner_contract(tmp_pat
     assert len(client.calls) == 1
 
 
+def test_empty_sse_is_preserved_as_empty_response_not_generic_error(tmp_path):
+    store = GroupStore.create(tmp_path / "group", group_data())
+    store.add_route(route_data("A"))
+    raw_body = b'data: {"choices":[{"delta":{"reasoning_content":"..."}}]}\n\ndata: [DONE]\n\n'
+
+    class EmptySSEClient:
+        def request(self, messages, max_tokens):
+            return {"ok": False, "http_status": 200, "model": "step-5",
+                    "finish_reason": None, "content": "", "usage": {"completion_tokens": 7},
+                    "error": "no assistant content", "error_type": "EmptyResponseBody",
+                    "stream_events": {"data": 2, "done": 1},
+                    "raw_body_length": len(raw_body), "request_id": "physical-empty-1"}
+
+    def make_runner(prompt):
+        run_id = prompt["run_id"]
+        run_dir = tmp_path / "single-route" / run_id
+        (run_dir / "step5").mkdir(parents=True)
+        ledger = Ledger(run_dir / "ledger.json", problem_id="paper_TEST", mode="explore",
+                        run_id=run_id, step5_max=2, gpt_max=0)
+        return Step5Runner(EmptySSEClient(), ledger, run_dir)
+
+    scheduler = MultirouteScheduler(store, {"A": SingleRouteExploreAdapter(make_runner)})
+    result = scheduler.run_round(1)
+    assert result["errors"] == {"A": "Step5ResponseError"}
+    row = store._rows("requests.jsonl")[-1]
+    assert row["empty_body"] is True
+    assert row["failure_kind"] == "empty_sse"
+    assert row["http_status"] == 200
+    assert row["raw_body_length"] == len(raw_body)
+    assert row["finish_reason"] is None
+    assert row["error_type"] == "EmptyResponseBody"
+    assert row["token_stats"] == {"completion_tokens": 7}
+    assert result["budget"]["empty_bodies"] == 1
+    assert store.candidates() == []
+
+
 def test_direct_adapter_rejects_run_id_mismatch_without_mutation(tmp_path):
     run_dir = tmp_path / "single-route"
     (run_dir / "step5").mkdir(parents=True)

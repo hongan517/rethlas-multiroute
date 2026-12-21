@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .multiroute import GroupStore, MultirouteError, atomic_json, canonical_hash
@@ -68,13 +69,17 @@ class DemoClient:
                 "citation_rejected": self.citation_rejected}
 
 
-def run_public_demo(root, approve=False):
+def run_public_demo(root, approve=False, now=None):
     root = Path(root)
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    deadline = (now + timedelta(days=30)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     data = {"problem_id": "public_telescoping", "group_id": "public_demo",
             "statement": PUBLIC_STATEMENT, "allowed_references": [], "forbidden": ["assuming S_n<1"],
             "config": {"request_limit": 12, "concurrency": 3}, "initial_snapshot": {"approved": []},
-            "deadline_utc": "2027-01-01T00:00:00Z"}
-    store = GroupStore.create(root, data)
+            "deadline_utc": deadline}
+    store = GroupStore.create(root, data, clock=lambda: now)
     route_specs = {
         "A": ("telescoping", "L(k) partial fractions", "stronger bound counterexample", [], "retain L"),
         "B": ("induction_tail", "1-S_n=1/(n+1)", "pending L cannot be cited", [], "one induction step"),
@@ -108,15 +113,16 @@ def run_public_demo(root, approve=False):
     approval_ok = not approve
     ab_round_ok = not approve
     if approve:
-        actual = {"name": "actual_demo_1", "verdict": "correct", "critical_errors": [], "gaps": [],
+        actual = {"name": "actual_demo_1", "reviewer": "offline-demo-actual-reviewer",
+                  "reviewer_version": "offline-demo-actual-1", "verdict": "correct", "critical_errors": [], "gaps": [],
                   "proof_sha256": local["proof_sha256"], "statement_sha256": local["statement_sha256"]}
         final = {"approved": True, "issues": [], "reviewer": "offline-demo-independent-reviewer", "reviewer_version": "offline-demo-review-1",
                  "proof_sha256": local["proof_sha256"], "statement_sha256": local["statement_sha256"]}
         local = library.approve(local["evidence_id"], actual, final, evidence_type="synthetic_test",
                                 trusted_history=False, source="isolated-test-library")
         approval_ok = local["status"] == "approved"
-        ab_round = continuation.run_round(2, routes={"A", "B"})
-        ab_round_ok = set(ab_round["candidates"]) == {"A", "B"} and not ab_round["errors"]
+    ab_round = continuation.run_round(2, routes={"A", "B"})
+    ab_round_ok = set(ab_round["candidates"]) == {"A", "B"} and not ab_round["errors"]
     c_run = next(r for r in store.runs() if r["route_id"] == "C")["run_id"]
     final_scheduler = MultirouteScheduler(store, clients, budget=BudgetLedger(store), evidence_library=library)
     final_round = final_scheduler.run_round(2, routes={"C"}, resume_routes={"C": c_run})

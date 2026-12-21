@@ -1,0 +1,52 @@
+{
+  "hard_dispatch_stop": "REPLACE_WITH_NEW_AUTHORIZED_ABSOLUTE_CUTOFF",
+  "gpt_no_new_tasks": "REPLACE_30_MINUTES_BEFORE_HARD_CUTOFF",
+  "max_workers": 3,
+  "joint_mode": true,
+  "batch_authorization": null,
+  "gpt": {
+    "max_tasks": 10,
+    "first_pass_per_problem": 1,
+    "max_followups_per_problem": 2,
+    "max_inflight": 1
+  },
+  "step5": {
+    "max_physical_requests": 92,
+    "max_technical_retries_per_task": 2,
+    "quota_pool": "step5-main",
+    "capacity_roots": [],
+    "capacity_pool_root": null,
+    "max_tokens": 32768,
+    "first_data_timeout_seconds": 90,
+    "idle_timeout_seconds": 90,
+    "total_timeout_seconds": 480,
+    "cleanup_timeout_seconds": 30
+  },
+  "tasks": [
+    {"id":"V4_03","step5_max":20,"gpt_first_goal":"REPLACE_WITH_AUTHORIZED_GOAL","problem":"materials/V4_03/problem.md","problem_sha256":"REPLACE","references":[]},
+    {"id":"V4_04","step5_max":24,"gpt_first_goal":"REPLACE_WITH_AUTHORIZED_GOAL","problem":"materials/V4_04/problem.md","problem_sha256":"REPLACE","references":[]},
+    {"id":"V6_04","step5_max":24,"gpt_first_goal":"REPLACE_WITH_AUTHORIZED_GOAL","problem":"materials/V6_04/problem.md","problem_sha256":"REPLACE","references":[]},
+    {"id":"V6_02","step5_max":8,"gpt_first_goal":"REPLACE_WITH_AUTHORIZED_GOAL","problem":"materials/V6_02/problem.md","problem_sha256":"REPLACE","references":[]},
+    {"id":"V5_03","step5_max":16,"gpt_first_goal":"REPLACE_WITH_AUTHORIZED_GOAL","problem":"materials/V5_03/problem.md","problem_sha256":"REPLACE","references":[]}
+  ],
+  "local": {
+    "commit": "REPLACE",
+    "release_receipt": "REPLACE",
+    "rerun_ready": false,
+    "codex_cutoff_attested": false,
+    "step5_wrapper_attested": false,
+    "codex_exe": "REPLACE",
+    "quota_script": "REPLACE",
+    "quota_probe_kind": "hermes_monitor",
+    "quota_bucket": "codex",
+    "step5_script": "REPLACE",
+    "step5_core_script": "REPLACE",
+    "artifact_sha256": {
+      "codex_exe": "REPLACE",
+      "quota_script": "REPLACE",
+      "step5_script": "REPLACE",
+      "step5_core_script": "REPLACE"
+    },
+    "approval_stores": {}
+  }
+}

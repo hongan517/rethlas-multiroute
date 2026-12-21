@@ -1,0 +1,64 @@
+{
+  "hard_dispatch_stop": "REPLACE_WITH_NEW_AUTHORIZED_ABSOLUTE_BEIJING_AND_UTC_CUTOFF",
+  "gpt_no_new_tasks": "REPLACE_30_MINUTES_BEFORE_HARD_CUTOFF",
+  "scope": "pilot-v4-03",
+  "max_workers": 1,
+  "joint_mode": true,
+  "batch_authorization": "batch-authorization.json",
+  "capacity_exception": null,
+  "gpt": {
+    "max_tasks": 0,
+    "first_pass_per_problem": 1,
+    "max_followups_per_problem": 0,
+    "max_inflight": 1
+  },
+  "step5": {
+    "max_physical_requests": 3,
+    "max_technical_retries_per_task": 1,
+    "quota_pool": "step5-main",
+    "capacity_roots": [],
+    "capacity_pool_root": "REPLACE_WITH_CANONICAL_POOL_ROOT",
+    "max_tokens": 32768,
+    "first_data_timeout_seconds": 90,
+    "idle_timeout_seconds": 90,
+    "total_timeout_seconds": 480,
+    "cleanup_timeout_seconds": 30
+  },
+  "pilot": {
+    "stage_plan": "A"
+  },
+  "tasks": [
+    {
+      "id": "V4_03",
+      "step5_max": 5,
+      "gpt_first_goal": "REPLACE_WITH_AUTHORIZED_GOAL",
+      "pilot_a_first_goal": "REPLACE_WITH_BOUNDED_FIRST_GOAL",
+      "pilot_a_revision_goal": "REPLACE_WITH_BOUNDED_REVISION_GOAL; first gap: {first_gap}",
+      "truncation_reduced_goal": "REPLACE_WITH_BOUNDED_TRUNCATION_GOAL",
+      "problem": "materials/V4_03/problem.md",
+      "problem_sha256": "REPLACE",
+      "references": [],
+      "reference_sha256": []
+    }
+  ],
+  "local": {
+    "commit": "REPLACE_WITH_MINIMAL_A_COMMIT",
+    "release_receipt": "REPLACE_WITH_NEW_RELEASE_RECEIPT_JSON",
+    "rerun_ready": false,
+    "codex_cutoff_attested": false,
+    "step5_wrapper_attested": false,
+    "codex_exe": "REPLACE_WITH_CODEX_EXECUTABLE",
+    "quota_script": "REPLACE_WITH_PATCHED_REPO_SCRIPTS_HERMES_QUOTA_MONITOR_PY",
+    "quota_probe_kind": "hermes_monitor",
+    "quota_bucket": "codex",
+    "step5_script": "REPLACE_WITH_NEW_VERSIONED_DEPLOYMENT_EXTERNAL_STEP5_REQUEST_PS1",
+    "step5_core_script": "REPLACE_WITH_NEW_VERSIONED_DEPLOYMENT_SCRIPTS_STEP5_REQUEST_CORE_PS1",
+    "artifact_sha256": {
+      "codex_exe": "REPLACE",
+      "quota_script": "REPLACE",
+      "step5_script": "REPLACE",
+      "step5_core_script": "REPLACE"
+    },
+    "approval_stores": {}
+  }
+}

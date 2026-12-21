@@ -81,6 +81,33 @@ class RecoveryPackTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_evidence_record(root, "P1")
 
+    def test_evidence_loader_preserves_conditional_source_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "runs" / "paper_P1" / "auto_R1"
+            run_dir.mkdir(parents=True)
+            proof = "proof under H"
+            payload = {
+                "problem_id": "P1",
+                "source_problem_id": "SOURCE_P1",
+                "source_run_id": "SOURCE_R1",
+                "original_statement": "P=>Q",
+                "proof": proof,
+                "proof_sha256": hashlib.sha256(proof.encode("utf-8")).hexdigest(),
+                "run_dir": str(run_dir),
+                "proof_status": "conditional",
+                "conditional_assumptions": ["H"],
+                "publication_scope": "conditional_only",
+            }
+            (root / "lemma_library").mkdir()
+            (root / "lemma_library" / "P1.json").write_text(json.dumps(payload), encoding="utf-8")
+            record = load_evidence_record(root, "P1")
+            self.assertEqual(record["source_problem_id"], "SOURCE_P1")
+            self.assertEqual(record["source_run_id"], "SOURCE_R1")
+            self.assertEqual(record["proof_status"], "conditional")
+            self.assertEqual(record["conditional_assumptions"], ["H"])
+            self.assertEqual(record["publication_scope"], "conditional_only")
+
     def test_evidence_requires_matching_proof_and_statement_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

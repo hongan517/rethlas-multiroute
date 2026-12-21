@@ -20,7 +20,7 @@ def test_public_demo_reports_failed_when_same_model_guard_breaks(tmp_path, monke
 
 
 def test_public_demo_reports_failed_when_pause_resume_invariant_breaks(tmp_path, monkeypatch):
-    monkeypatch.setattr(MultirouteScheduler, "pause", lambda self, reason="operator": setattr(self, "_paused", True))
+    monkeypatch.setattr(MultirouteScheduler, "pause", lambda self, reason="operator": None)
     report = run_public_demo(tmp_path / "demo", approve=False)
     assert report["status"] == "failed"
     assert report["pause_resume"]["A_B_completed_before_C_resume"] is False
@@ -47,6 +47,17 @@ def test_public_demo_once_keeps_same_model_recognition_pending(tmp_path):
     assert report["approved_count"] == 0
     assert report["same_model_citation_rejected"] is True
     assert report["help_request"]["contains_proof"] is False
+
+
+def test_public_demo_unapproved_still_executes_ab_round_two(tmp_path):
+    root = tmp_path / "demo"
+    report = run_public_demo(root, approve=False)
+    assert report["status"] == "passed"
+    events = [json.loads(line) for line in (root / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    round_two = [event["payload"] for event in events
+                 if event.get("kind") == "checkpoint" and event["payload"].get("cycle") == 2]
+    assert any({"A", "B"} <= set(payload.get("candidates", {})) for payload in round_two)
+    assert any("C" in payload.get("candidates", {}) for payload in round_two)
 
 
 def test_public_demo_twice_cites_approved_version_and_revocation_marks_review(tmp_path):

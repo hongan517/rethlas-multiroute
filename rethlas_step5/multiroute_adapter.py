@@ -23,11 +23,16 @@ def _validate_candidate_payload(value):
 
 
 class SingleRouteExploreAdapter:
-    def __init__(self, runner: Any, prompt_builder=None):
+    def __init__(self, runner: Any, prompt_builder=None, *, response_validator=None,
+                 response_mapper=None, request_executor=None, response_mapper_with_snapshot=False):
         self.runner_factory = runner if callable(runner) else None
         self.runner = None if self.runner_factory else runner
         self.prompt_builder = prompt_builder or (lambda prompt, snapshot: canonical_bytes(
             {"prompt": prompt, "snapshot": snapshot}).decode("utf-8"))
+        self.response_validator = response_validator or _validate_candidate_payload
+        self.response_mapper = response_mapper
+        self.response_mapper_with_snapshot = response_mapper_with_snapshot
+        self.request_executor = request_executor
         self._runners = {}
         self._bindings = {}
         self._physical_identity_validator = None
@@ -101,7 +106,7 @@ class SingleRouteExploreAdapter:
         for key in ("problem_id", "group_id", "route_id", "run_id", "cycle", "group_request_id"):
             if not prompt.get(key):
                 raise MultirouteError(f"missing scheduler binding: {key}")
-        runner = self._runner_for(prompt)
+        runner: Any = self._runner_for(prompt)
         with self._lock:
             self._assert_runner_binding(runner, prompt)
             self._validate_physical_identities(runner)
@@ -109,11 +114,23 @@ class SingleRouteExploreAdapter:
                 "problem_id": prompt["problem_id"], "group_id": prompt["group_id"],
                 "group_request_id": prompt["group_request_id"], "route_id": prompt["route_id"],
                 "run_id": prompt["run_id"], "cycle": prompt["cycle"]})
-        payload = runner.ask(
-            f"multiroute_{prompt['route_id']}_cycle_{prompt['cycle']}",
-            self.prompt_builder(prompt, snapshot), validator=_validate_candidate_payload, max_attempts=1,
-            call_id=prompt["group_request_id"])
-        call_id = runner.ledger.state["step5_calls"][-1]["call_id"]
-        return {"text": json.dumps(payload, ensure_ascii=False, sort_keys=True),
-                "finish_reason": "stop", "candidate": payload["candidate"],
-                "single_route_call_id": call_id, "single_route_run_id": runner.ledger.state.get("run_id")}
+        if self.request_executor is not None:
+            payload = self.request_executor(runner, prompt, snapshot)
+        else:
+            payload = runner.ask(
+                f"multiroute_{prompt['route_id']}_cycle_{prompt['cycle']}_{prompt.get('stage', 'generate')}",
+                self.prompt_builder(prompt, snapshot), validator=self.response_validator, max_attempts=1,
+                call_id=prompt["group_request_id"])
+        call = runner.ledger.state["step5_calls"][-1]
+        call_id = call["call_id"]
+        finish_reason = (call.get("result") or {}).get("finish_reason")
+        if self.response_mapper is not None:
+            mapped = (self.response_mapper(payload, snapshot=snapshot)
+                      if self.response_mapper_with_snapshot else self.response_mapper(payload))
+        else:
+            mapped = {"text": json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                      "finish_reason": finish_reason, "candidate": payload["candidate"]}
+        mapped["finish_reason"] = finish_reason
+        mapped["help_request_ids"] = [item["help_request_id"] for item in snapshot.get("help_requests", [])]
+        return {**mapped, "single_route_call_id": call_id,
+                "single_route_run_id": runner.ledger.state.get("run_id")}

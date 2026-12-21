@@ -1,0 +1,590 @@
+{
+  "schema": "rethlas.joint.replay.v1",
+  "batch_id": "joint-fixture",
+  "source": "synthetic-replay/report.json",
+  "facts": {
+    "attempts": [
+      {
+        "attempt_id": "P01-step5-1",
+        "problem": "P01",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "empty_sse",
+        "reserved": "2026-01-01T00:00:00+00:00",
+        "sent": "2026-01-01T00:00:02+00:00",
+        "finished": "2026-01-01T00:01:05+00:00",
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "162970119b146237e86156ee6e101668cec9a3a3ab8d7e9fc4b3fc6c6e2848f2"
+      },
+      {
+        "attempt_id": "P02-step5-1",
+        "problem": "P02",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "empty_sse",
+        "reserved": "2026-01-01T00:01:10+00:00",
+        "sent": "2026-01-01T00:01:12+00:00",
+        "finished": "2026-01-01T00:02:15+00:00",
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "b789861e7296b831cb23cdcba4d2c4a316a4d4be4d6d34740e91a30a8920f680"
+      },
+      {
+        "attempt_id": "P03-step5-1",
+        "problem": "P03",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "empty_sse",
+        "reserved": "2026-01-01T00:02:20+00:00",
+        "sent": "2026-01-01T00:02:22+00:00",
+        "finished": "2026-01-01T00:03:25+00:00",
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "bbd8d74709202ddf788ec78477827b8ac211e882ef97085a260062f518fdbe1c"
+      },
+      {
+        "attempt_id": "P04-step5-1",
+        "problem": "P04",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "empty_sse",
+        "reserved": "2026-01-01T00:03:30+00:00",
+        "sent": "2026-01-01T00:03:32+00:00",
+        "finished": "2026-01-01T00:04:35+00:00",
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "c711593270c2bea7199d81678badc29b35589645bfff8cc0e36b5062e4f206e7"
+      },
+      {
+        "attempt_id": "P05-step5-1",
+        "problem": "P05",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:04:40+00:00",
+        "sent": "2026-01-01T00:04:42+00:00",
+        "finished": "2026-01-01T00:05:45+00:00",
+        "source": null,
+        "parent": null,
+        "kind": "conditional_reduction",
+        "prompt_sha256": "e0adea45d3c3cf9543e686d74fd13f9ed3b4ea53d28f7536e4e28f099a2d803f"
+      },
+      {
+        "attempt_id": "P01-step5-2",
+        "problem": "P01",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "empty_sse",
+        "reserved": "2026-01-01T00:05:50+00:00",
+        "sent": "2026-01-01T00:05:52+00:00",
+        "finished": "2026-01-01T00:06:55+00:00",
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "1e3b5f1522c8651e6215de9805ff648fe025802e8a949dff7afc848099566905"
+      },
+      {
+        "attempt_id": "P02-step5-2",
+        "problem": "P02",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "empty_sse",
+        "reserved": "2026-01-01T00:07:00+00:00",
+        "sent": "2026-01-01T00:07:02+00:00",
+        "finished": "2026-01-01T00:08:05+00:00",
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "c73d7388746e915ec6ef0f66f1f5140270d40960ba9e92e85c3aa2894918efe4"
+      },
+      {
+        "attempt_id": "P03-step5-2",
+        "problem": "P03",
+        "route": "step5",
+        "stage": "done",
+        "outcome": "empty_sse",
+        "reserved": "2026-01-01T00:08:10+00:00",
+        "sent": "2026-01-01T00:08:12+00:00",
+        "finished": "2026-01-01T00:09:15+00:00",
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "0b1e04bd88b3fe7c4c0df014c57d63e49f946007a7def3972c97048cf95e1d42"
+      },
+      {
+        "attempt_id": "P04-step5-2",
+        "problem": "P04",
+        "route": "step5",
+        "stage": "unknown",
+        "outcome": null,
+        "reserved": "2026-01-01T00:09:20+00:00",
+        "sent": "2026-01-01T00:09:22+00:00",
+        "finished": null,
+        "source": null,
+        "parent": null,
+        "kind": null,
+        "prompt_sha256": "009c41c5b5957f399255ee84d98c167ce85f3a6a5cd12cb68e98e231d63b8759"
+      },
+      {
+        "attempt_id": "P01-gpt-1",
+        "problem": "P01",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:10:30+00:00",
+        "sent": "2026-01-01T00:10:32+00:00",
+        "finished": "2026-01-01T00:11:35+00:00",
+        "source": null,
+        "parent": null,
+        "kind": "conditional_reduction",
+        "prompt_sha256": "a18a2a950c4619a1ca14a33f6b13ff55b73b91038721b90209fd7e00d56f1cae"
+      },
+      {
+        "attempt_id": "P02-gpt-1",
+        "problem": "P02",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:11:40+00:00",
+        "sent": "2026-01-01T00:11:42+00:00",
+        "finished": "2026-01-01T00:12:45+00:00",
+        "source": null,
+        "parent": null,
+        "kind": "conditional_reduction",
+        "prompt_sha256": "de06c7c64a0937cb77ecda5a7d958e5b0f1813987a71912c80e27df804f2f8fe"
+      },
+      {
+        "attempt_id": "P03-gpt-1",
+        "problem": "P03",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:12:50+00:00",
+        "sent": "2026-01-01T00:12:52+00:00",
+        "finished": "2026-01-01T00:13:55+00:00",
+        "source": null,
+        "parent": null,
+        "kind": "conditional_reduction",
+        "prompt_sha256": "5b2a6e4be86990f98db7ce9ea02f3af309d78b2a83cb926f5b176c407f93ab79"
+      },
+      {
+        "attempt_id": "P04-gpt-1",
+        "problem": "P04",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:14:00+00:00",
+        "sent": "2026-01-01T00:14:02+00:00",
+        "finished": "2026-01-01T00:15:05+00:00",
+        "source": null,
+        "parent": null,
+        "kind": "complete_candidate",
+        "prompt_sha256": "46f8468cc60fec1e5b47405fdd47b08dcfbd89504726ed5c18ac9f3d9f5ba703"
+      },
+      {
+        "attempt_id": "P05-gpt-1",
+        "problem": "P05",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:15:10+00:00",
+        "sent": "2026-01-01T00:15:12+00:00",
+        "finished": "2026-01-01T00:16:15+00:00",
+        "source": null,
+        "parent": null,
+        "kind": "conditional_reduction",
+        "prompt_sha256": "e2d52784ff3305a545505e3511bccd53690a3a13df9a73b52952da72fc27922c"
+      },
+      {
+        "attempt_id": "P01-gpt-2",
+        "problem": "P01",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:16:20+00:00",
+        "sent": "2026-01-01T00:16:22+00:00",
+        "finished": "2026-01-01T00:17:25+00:00",
+        "source": null,
+        "parent": "P01-gpt-1",
+        "kind": "conditional_reduction",
+        "prompt_sha256": "b0a99e98c0455eabfa031236772cfdc39ffe997469f083b414860c36836c4faf"
+      },
+      {
+        "attempt_id": "P01-gpt-3",
+        "problem": "P01",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:17:30+00:00",
+        "sent": "2026-01-01T00:17:32+00:00",
+        "finished": "2026-01-01T00:18:35+00:00",
+        "source": null,
+        "parent": "P01-gpt-2",
+        "kind": "conditional_reduction",
+        "prompt_sha256": "1d1e0ee09ff0459c0635220f96ce456740defa4ef486b5d4f528a5f419c283e7"
+      },
+      {
+        "attempt_id": "P02-gpt-2",
+        "problem": "P02",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:18:40+00:00",
+        "sent": "2026-01-01T00:18:42+00:00",
+        "finished": "2026-01-01T00:19:45+00:00",
+        "source": null,
+        "parent": "P02-gpt-1",
+        "kind": "conditional_reduction",
+        "prompt_sha256": "12084fb83effd2c3858039f7cccc0251b76a13ad39cee890f0f571ac6eac4d05"
+      },
+      {
+        "attempt_id": "P02-gpt-3",
+        "problem": "P02",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:19:50+00:00",
+        "sent": "2026-01-01T00:19:52+00:00",
+        "finished": "2026-01-01T00:20:55+00:00",
+        "source": null,
+        "parent": "P02-gpt-2",
+        "kind": "conditional_reduction",
+        "prompt_sha256": "b4ed53473b0ac303e025109a250ee48c7a3563749b7c9f308928e6d06233ec03"
+      },
+      {
+        "attempt_id": "P03-gpt-2",
+        "problem": "P03",
+        "route": "gpt",
+        "stage": "done",
+        "outcome": "candidate",
+        "reserved": "2026-01-01T00:21:00+00:00",
+        "sent": "2026-01-01T00:21:02+00:00",
+        "finished": "2026-01-01T00:22:05+00:00",
+        "source": null,
+        "parent": "P03-gpt-1",
+        "kind": "local_lemma",
+        "prompt_sha256": "a5a40830092f2b3aea0154d85f665fe1e419b05f0080989c52682dedf938ce70"
+      }
+    ],
+    "events": [
+      {
+        "at": "2026-01-01T00:00:00+00:00",
+        "action": "reserved",
+        "attempt_id": "P01-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:00:02+00:00",
+        "action": "sent",
+        "attempt_id": "P01-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:01:05+00:00",
+        "action": "finished",
+        "attempt_id": "P01-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:01:10+00:00",
+        "action": "reserved",
+        "attempt_id": "P02-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:01:12+00:00",
+        "action": "sent",
+        "attempt_id": "P02-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:02:15+00:00",
+        "action": "finished",
+        "attempt_id": "P02-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:02:20+00:00",
+        "action": "reserved",
+        "attempt_id": "P03-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:02:22+00:00",
+        "action": "sent",
+        "attempt_id": "P03-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:03:25+00:00",
+        "action": "finished",
+        "attempt_id": "P03-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:03:30+00:00",
+        "action": "reserved",
+        "attempt_id": "P04-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:03:32+00:00",
+        "action": "sent",
+        "attempt_id": "P04-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:04:35+00:00",
+        "action": "finished",
+        "attempt_id": "P04-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:04:40+00:00",
+        "action": "reserved",
+        "attempt_id": "P05-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:04:42+00:00",
+        "action": "sent",
+        "attempt_id": "P05-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:05:45+00:00",
+        "action": "finished",
+        "attempt_id": "P05-step5-1"
+      },
+      {
+        "at": "2026-01-01T00:05:50+00:00",
+        "action": "reserved",
+        "attempt_id": "P01-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:05:52+00:00",
+        "action": "sent",
+        "attempt_id": "P01-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:06:55+00:00",
+        "action": "finished",
+        "attempt_id": "P01-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:07:00+00:00",
+        "action": "reserved",
+        "attempt_id": "P02-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:07:02+00:00",
+        "action": "sent",
+        "attempt_id": "P02-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:08:05+00:00",
+        "action": "finished",
+        "attempt_id": "P02-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:08:10+00:00",
+        "action": "reserved",
+        "attempt_id": "P03-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:08:12+00:00",
+        "action": "sent",
+        "attempt_id": "P03-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:09:15+00:00",
+        "action": "finished",
+        "attempt_id": "P03-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:09:20+00:00",
+        "action": "reserved",
+        "attempt_id": "P04-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:09:22+00:00",
+        "action": "sent",
+        "attempt_id": "P04-step5-2"
+      },
+      {
+        "at": "2026-01-01T00:10:30+00:00",
+        "action": "reserved",
+        "attempt_id": "P01-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:10:32+00:00",
+        "action": "sent",
+        "attempt_id": "P01-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:11:35+00:00",
+        "action": "finished",
+        "attempt_id": "P01-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:11:40+00:00",
+        "action": "reserved",
+        "attempt_id": "P02-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:11:42+00:00",
+        "action": "sent",
+        "attempt_id": "P02-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:12:45+00:00",
+        "action": "finished",
+        "attempt_id": "P02-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:12:50+00:00",
+        "action": "reserved",
+        "attempt_id": "P03-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:12:52+00:00",
+        "action": "sent",
+        "attempt_id": "P03-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:13:55+00:00",
+        "action": "finished",
+        "attempt_id": "P03-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:14:00+00:00",
+        "action": "reserved",
+        "attempt_id": "P04-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:14:02+00:00",
+        "action": "sent",
+        "attempt_id": "P04-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:15:05+00:00",
+        "action": "finished",
+        "attempt_id": "P04-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:15:10+00:00",
+        "action": "reserved",
+        "attempt_id": "P05-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:15:12+00:00",
+        "action": "sent",
+        "attempt_id": "P05-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:16:15+00:00",
+        "action": "finished",
+        "attempt_id": "P05-gpt-1"
+      },
+      {
+        "at": "2026-01-01T00:16:20+00:00",
+        "action": "reserved",
+        "attempt_id": "P01-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:16:22+00:00",
+        "action": "sent",
+        "attempt_id": "P01-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:17:25+00:00",
+        "action": "finished",
+        "attempt_id": "P01-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:17:30+00:00",
+        "action": "reserved",
+        "attempt_id": "P01-gpt-3"
+      },
+      {
+        "at": "2026-01-01T00:17:32+00:00",
+        "action": "sent",
+        "attempt_id": "P01-gpt-3"
+      },
+      {
+        "at": "2026-01-01T00:18:35+00:00",
+        "action": "finished",
+        "attempt_id": "P01-gpt-3"
+      },
+      {
+        "at": "2026-01-01T00:18:40+00:00",
+        "action": "reserved",
+        "attempt_id": "P02-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:18:42+00:00",
+        "action": "sent",
+        "attempt_id": "P02-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:19:45+00:00",
+        "action": "finished",
+        "attempt_id": "P02-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:19:50+00:00",
+        "action": "reserved",
+        "attempt_id": "P02-gpt-3"
+      },
+      {
+        "at": "2026-01-01T00:19:52+00:00",
+        "action": "sent",
+        "attempt_id": "P02-gpt-3"
+      },
+      {
+        "at": "2026-01-01T00:20:55+00:00",
+        "action": "finished",
+        "attempt_id": "P02-gpt-3"
+      },
+      {
+        "at": "2026-01-01T00:21:00+00:00",
+        "action": "reserved",
+        "attempt_id": "P03-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:21:02+00:00",
+        "action": "sent",
+        "attempt_id": "P03-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:22:05+00:00",
+        "action": "finished",
+        "attempt_id": "P03-gpt-2"
+      },
+      {
+        "at": "2026-01-01T00:22:20+00:00",
+        "action": "pause"
+      }
+    ],
+    "usage": {
+      "gpt_tasks": 10,
+      "gpt_physical_requests": null,
+      "step5_charged": 9,
+      "step5_send_leases": 9,
+      "limits": {
+        "gpt": 10,
+        "step5": 92,
+        "step5_by_problem": {
+          "P01": 20,
+          "P02": 24,
+          "P03": 24,
+          "P04": 8,
+          "P05": 16
+        }
+      }
+    },
+    "step5_circuit": {
+      "consecutive_empty": 0,
+      "max_inflight": 1,
+      "paused": false
+    },
+    "step5_circuit_reset_at": "2026-01-01T00:00:00+00:00"
+  },
+  "unknown_fields": [
+    "per_attempt_raw_receipts",
+    "provider_billing",
+    "gpt_physical_requests",
+    "step5_9_provider_billing"
+  ]
+}
